@@ -319,7 +319,7 @@ class GuideAndStudyTests(unittest.TestCase):
                     len((ROOT / f"docs/{binding}/guide/{chapter}.rst").read_text()),
                     3000,
                 )
-        self.assertEqual(len(guide_snippets()), 12)
+        self.assertEqual(len(guide_snippets()), 13)
         for code in guide_snippets().values():
             ast.parse(code)
 

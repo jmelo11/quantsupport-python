@@ -1444,16 +1444,29 @@ impl PricingContext {
                         "EuropeanSwaption requires a pricer configuration",
                     )
                 })?;
-            let mut pricer =
-                quantsupport::prelude::ClosedFormHullWhiteSwaptionPricer::from_configuration(
-                    configuration,
-                    &option.market_index,
-                )
-                .map_err(qs_err)?;
-            pricer.set_discount_policy(Box::new(self.inner.csa_policy()));
             let trade = option.build_trade_dual(&position)?;
-            let result = pricer.evaluate(&trade, reqs, market).map_err(qs_err)?;
-            return Ok(result);
+            let result = if matches!(
+                configuration.pricer(),
+                PricerImplementation::BlackClosedForm
+            ) {
+                let mut pricer =
+                    quantsupport::prelude::ClosedFormBlackSwaptionPricer::from_configuration(
+                        configuration,
+                    )
+                    .map_err(qs_err)?;
+                pricer.set_discount_policy(Box::new(self.inner.csa_policy()));
+                pricer.evaluate(&trade, reqs, market)
+            } else {
+                let mut pricer =
+                    quantsupport::prelude::ClosedFormHullWhiteSwaptionPricer::from_configuration(
+                        configuration,
+                        &option.market_index,
+                    )
+                    .map_err(qs_err)?;
+                pricer.set_discount_policy(Box::new(self.inner.csa_policy()));
+                pricer.evaluate(&trade, reqs, market)
+            };
+            return result.map_err(qs_err);
         }
         if let Ok(opt) = instrument.extract::<EquityOption>() {
             let t = opt.build_trade(&position)?;

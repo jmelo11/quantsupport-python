@@ -273,7 +273,10 @@ class PricerConfiguration:
             for example ``{"TreeBased": {}}``. Loan settings use ``{"Loan": {}}``, with
             optional ``refinancing_benchmark_index`` and
             ``rebuild_amortization_for_fair_rate`` (default False). The Loan family
-            dispatches directly to the core Rust loan pricer. Unknown fields are rejected.
+            dispatches directly to the core Rust loan pricer. A ``EuropeanSwaption``
+            uses ``"BlackClosedForm"`` (Black or Bachelier from the cube's volatility
+            type, no models) or ``"HullWhiteClosedForm"`` (with a HullWhite model).
+            Unknown fields are rejected.
 
         Returns
         -------

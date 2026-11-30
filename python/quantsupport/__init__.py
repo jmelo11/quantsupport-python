@@ -217,6 +217,12 @@ from .market import (
 from .market import (
     ZeroRateTermStructure as ZeroRateTermStructure,
 )
+from .market import (
+    sabr_alpha_from_atm as sabr_alpha_from_atm,
+)
+from .market import (
+    sabr_volatility as sabr_volatility,
+)
 from .pricing import (
     BondPricingAnchor as BondPricingAnchor,
 )
@@ -395,6 +401,8 @@ __all__ = [
     "VolatilitySurface",
     "VolatilityCube",
     "Simulation",
+    "sabr_volatility",
+    "sabr_alpha_from_atm",
     "Instrument",
     "Side",
     "OptionType",

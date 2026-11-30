@@ -12,7 +12,7 @@ use quantsupport::{
     prelude::{
         BusinessDayConvention, Calendar, CapFloorType, CapletFloorletType, Compounding, Currency,
         Date, DateGenerationRule, DayCounter, EuroOptionType, Frequency, Interpolator, Level,
-        MarketIndex, PaymentStructure, Period, Request, Side, Strike, TimeUnit,
+        MarketIndex, PaymentStructure, Period, Request, Side, Strike, TimeUnit, VolatilityType,
     },
     utils::errors::QSError,
 };
@@ -309,6 +309,12 @@ enum_extractor!(
     crate::common::enums::CapletFloorletType,
     CapletFloorletType,
     "caplet/floorlet type"
+);
+enum_extractor!(
+    extract_volatility_type,
+    crate::common::enums::VolatilityType,
+    VolatilityType,
+    "volatility type"
 );
 enum_extractor!(
     extract_payment_structure,
