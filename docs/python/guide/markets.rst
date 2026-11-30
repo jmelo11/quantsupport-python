@@ -212,12 +212,27 @@ the store cannot provide, it raises an error.
 - ``SingleCurveCSADiscountPolicy`` sets the collateral currency and the index
   that pays interest on collateral. It is used to build curves and value
   derivatives. Cashflows in another currency may need that currency's
-  collateral-adjusted curve.
+  collateral-adjusted curve, such as ``COLL:EUR/USD`` under a USD CSA.
 - ``FixedIncomeDiscountPolicy`` maps each currency to a discount curve for bonds
   and loans. It also controls whether an instrument's own index takes
   precedence.
 - ``CsaTerms`` describes the credit, funding, and collateral terms of one
   netting agreement.
+
+Without cross-currency basis quotes, pass ``collateral_curves`` to use a
+currency's own OIS curve instead of its collateral-adjusted curve. This assumes
+a zero basis:
+
+.. code-block:: python
+
+   csa = qs.SingleCurveCSADiscountPolicy(
+       "USD", "SOFR", collateral_curves={"EUR": "ESTR", "COP": "IBR"},
+   )
+
+The €STR curve is then bootstrapped from its usual ``OIS_EUR_ESTR_...`` and
+``FixedRateDeposit_EUR_ESTR_...`` quotes, discounting itself, and every EUR
+cashflow, including the EUR leg of FX forwards and options, is discounted on it.
+Do not configure a ``COLL:EUR/USD`` curve in that case.
 
 To compare two valuations, use the same pricers, discount policies, and
 reporting currency. Sharing a base currency is not enough.

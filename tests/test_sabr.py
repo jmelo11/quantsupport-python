@@ -318,5 +318,84 @@ class SabrMarketTests(unittest.TestCase):
         )
 
 
+class ZeroBasisCollateralTests(unittest.TestCase):
+    QUOTES = {
+        "FixedRateDeposit_USD_SOFR_1D": 0.0365,
+        "FixedRateDeposit_EUR_ESTR_1D": 0.0193,
+        "OIS_USD_SOFR_1Y": 0.0360,
+        "OIS_USD_SOFR_5Y": 0.0345,
+        "OIS_EUR_ESTR_1Y": 0.0205,
+        "OIS_EUR_ESTR_5Y": 0.0225,
+        "FxCall_EURUSD_1Y_ATM": 0.075,
+        "SabrRho_FxOption_EURUSD_1Y": -0.18,
+        "SabrNu_FxOption_EURUSD_1Y": 0.70,
+    }
+
+    def market(self, csa):
+        quotes = qs.QuoteStore.from_dict(
+            {
+                "reference_date": str(REFERENCE),
+                "quotes": [{"identifier": k, "mid": v} for k, v in self.QUOTES.items()],
+            }
+        )
+        curves = [
+            qs.CurveConfiguration(
+                market_index=index,
+                day_counter="Actual360",
+                quotes=[key for key in self.QUOTES if f"_{label}_" in key],
+            )
+            for index, label in [
+                (qs.MarketIndex.SOFR, "SOFR"),
+                (qs.MarketIndex.ESTR, "ESTR"),
+            ]
+        ]
+        surface = sabr_configuration(
+            qs.VolatilitySurfaceConfiguration,
+            {"FxPair": {"base": "EUR", "quote": "USD"}},
+            "Black",
+            1.0,
+            [key for key in self.QUOTES if "EURUSD" in key],
+        )
+        fx = qs.FxStore.from_dict([{"base": "EUR", "quote": "USD", "rate": 1.085}])
+        return qs.PricingContext(
+            quotes, curves, fx=fx, volatility_surfaces=[surface], csa_policy=csa
+        )
+
+    def test_policy_round_trips_collateral_curves(self):
+        policy = qs.SingleCurveCSADiscountPolicy(
+            "USD", "SOFR", collateral_curves={qs.Currency.EUR: "ESTR"}
+        )
+        self.assertEqual(
+            policy.collateral_curves, [(qs.Currency.EUR, qs.MarketIndex.ESTR)]
+        )
+        data = policy.to_dict()
+        self.assertEqual(data["collateral_curves"], {"EUR": "ESTR"})
+        restored = qs.SingleCurveCSADiscountPolicy.from_dict(data)
+        self.assertEqual(restored.collateral_curves, policy.collateral_curves)
+
+    def test_foreign_ois_curve_discounts_fx_option_at_zero_basis(self):
+        with self.assertRaisesRegex(qs.QuantSupportError, "COLL:EUR/USD"):
+            with self.market(qs.SingleCurveCSADiscountPolicy("USD", "SOFR")) as market:
+                market.curve("ESTR")
+        csa = qs.SingleCurveCSADiscountPolicy(
+            "USD", "SOFR", collateral_curves={"EUR": "ESTR"}
+        )
+        market = self.market(csa)
+        expiry = REFERENCE + "1Y"
+        with market:
+            self.assertEqual(market.csa_policy.collateral_curves, csa.collateral_curves)
+            usd = market.curve("SOFR").discount_factor(expiry)
+            forward = 1.085 * market.curve("ESTR").discount_factor(expiry) / usd
+            call = qs.FxOption("ATM", expiry, forward, "Call", "EUR", "USD")
+            result = market.evaluate(
+                qs.Trade(call, REFERENCE), ["Value", "Sensitivities"]
+            )
+        # Black ATM call with the quoted 7.5% ATM volatility, ACT/360 option time.
+        width = 0.075 * math.sqrt(365.0 / 360.0)
+        expected = usd * forward * math.erf(width / (2.0 * math.sqrt(2.0)))
+        self.assertAlmostEqual(result.price, expected, places=12)
+        self.assertIn("OIS_EUR_ESTR_1Y", set(result.sensitivities["pillar"]))
+
+
 if __name__ == "__main__":
     unittest.main()

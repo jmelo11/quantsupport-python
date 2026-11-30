@@ -532,11 +532,7 @@ impl PricingContext {
     /// Default collateral policy used for curve construction and derivative valuation.
     #[getter]
     fn csa_policy(&self) -> SingleCurveCSADiscountPolicy {
-        quantsupport::prelude::SingleCurveCSADiscountPolicy::new(
-            self.inner.base_index().clone(),
-            self.inner.base_currency(),
-        )
-        .into()
+        self.inner.csa_policy().into()
     }
 
     /// The original curve configurations (bootstrap inputs).

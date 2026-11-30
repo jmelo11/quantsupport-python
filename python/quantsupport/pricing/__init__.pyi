@@ -350,14 +350,23 @@ class SingleCurveCSADiscountPolicy:
         Collateral remuneration index, as a typed index or its serialized name,
         for example ``MarketIndex.SOFR`` or ``"SOFR"``. The context must be able
         to construct the associated discount curve when it is requested.
+    collateral_curves : mapping of Currency or str to MarketIndex or str, optional
+        Discount curve per foreign currency, replacing its
+        ``Collateral(currency, collateral_currency)`` curve. ``{"EUR": "ESTR"}``
+        assumes a zero cross-currency basis: the €STR OIS curve is bootstrapped
+        discounting itself and discounts every EUR cashflow, including the EUR
+        leg of FX forwards and options. Defaults to None (no replacements).
 
     Notes
     -----
-    Both arguments are required. The resulting policy is immutable.
+    The currency and index are required. The resulting policy is immutable.
     """
 
     def __new__(
-        cls, collateral_currency: _CurrencyLike, collateral_index: _IndexLike
+        cls,
+        collateral_currency: _CurrencyLike,
+        collateral_index: _IndexLike,
+        collateral_curves: Mapping[_CurrencyLike, _IndexLike] | None = None,
     ) -> Self: ...
     def __repr__(self) -> str: ...
     @staticmethod
@@ -368,9 +377,10 @@ class SingleCurveCSADiscountPolicy:
         ----------
         obj : mapping
             Native serialized policy with required ``collateral_currency`` and
-            ``collateral_index`` fields. Currency and index values must use their
-            native serde representation, not arbitrary display strings. Unknown
-            fields are rejected.
+            ``collateral_index`` fields and an optional ``collateral_curves``
+            mapping, for example ``{"EUR": "ESTR"}``. Currency and index values
+            must use their native serde representation, not arbitrary display
+            strings. Unknown fields are rejected.
 
         Returns
         -------
@@ -390,8 +400,9 @@ class SingleCurveCSADiscountPolicy:
         Returns
         -------
         dict[str, Any]
-            Native collateral_currency and collateral_index fields, suitable for
-            from_dict(). Data-carrying index variants retain their serde tags.
+            Native collateral_currency, collateral_index and collateral_curves
+            fields, suitable for from_dict(). Data-carrying index variants retain
+            their serde tags.
 
         Raises
         ------
@@ -408,6 +419,11 @@ class SingleCurveCSADiscountPolicy:
     @property
     def collateral_index(self) -> Any:
         """Read-only market index of the collateral remuneration curve."""
+        ...
+
+    @property
+    def collateral_curves(self) -> list[tuple[Currency, MarketIndex]]:
+        """Read-only per-currency discount curves replacing collateral curves."""
         ...
 
     def keys(self) -> list[str]:
