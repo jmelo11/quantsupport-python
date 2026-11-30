@@ -212,12 +212,27 @@ the store cannot provide, it raises an error.
 - ``SingleCurveCSADiscountPolicy`` sets the collateral currency and the index
   that pays interest on collateral. It is used to build curves and value
   derivatives. Cashflows in another currency may need that currency's
-  collateral-adjusted curve.
+  collateral-adjusted curve, such as ``COLL:EUR/USD`` under a USD CSA.
 - ``FixedIncomeDiscountPolicy`` maps each currency to a discount curve for bonds
   and loans. It also controls whether an instrument's own index takes
   precedence.
 - ``CsaTerms`` describes the credit, funding, and collateral terms of one
   netting agreement.
+
+Without cross-currency basis quotes, pass ``collateral_curves`` to use a
+currency's own OIS curve instead of its collateral-adjusted curve. This assumes
+a zero basis:
+
+.. code-block:: python
+
+   csa = qs.SingleCurveCSADiscountPolicy(
+       "USD", "SOFR", collateral_curves={"EUR": "ESTR", "COP": "IBR"},
+   )
+
+The €STR curve is then bootstrapped from its usual ``OIS_EUR_ESTR_...`` and
+``FixedRateDeposit_EUR_ESTR_...`` quotes, discounting itself, and every EUR
+cashflow, including the EUR leg of FX forwards and options, is discounted on it.
+Do not configure a ``COLL:EUR/USD`` curve in that case.
 
 To compare two valuations, use the same pricers, discount policies, and
 reporting currency. Sharing a base currency is not enough.
@@ -241,6 +256,73 @@ default extrapolation policy is ``Reject``, so every query must fall within the
 available slices. An at-the-money calibration strike can fall outside a smile
 even when its expiry is covered. Either choose a calibration basket inside the
 surface, or set the ``Flat`` policy if that boundary behavior is what you want.
+
+SABR smiles
+~~~~~~~~~~~
+
+A surface or cube can describe each smile with the SABR model instead of
+interpolating quoted volatilities. Set ``smile_model`` to
+``{"Sabr": {"beta": ..., "shift": ...}}``; the default is ``"Interpolated"``.
+``beta`` is the CEV exponent in ``[0, 1]`` and ``shift`` (default 0) is added to
+forwards and strikes for shifted SABR. Each node, an expiry for a surface or an
+expiry and tenor for a cube, needs three quotes:
+
+- an at-the-money volatility, the ordinary option quote with an ``ATM`` strike:
+  ``Swaption_USD_SOFR_1Y_5Y_ATM_Normal``,
+  ``CapletFloorlet_EUR_EURIBOR6m_6M_1Y_ATM_Straddle_Normal``, or
+  ``FxCall_EURUSD_1Y_ATM``;
+- ``SabrRho_<Family>_<Node>`` for the correlation;
+- ``SabrNu_<Family>_<Node>`` for the volatility of volatility, per square-root
+  year.
+
+The families and nodes are ``Swaption_CCY_Index_Expiry_SwapTenor``,
+``CapletFloorlet_CCY_Index_IndexTenor_Expiry``, and ``FxOption_PAIR_Expiry``.
+For example, ``SabrRho_FxOption_USDCOP_1Y`` is the correlation of the one-year
+USD/COP node.
+
+.. code-block:: python
+
+   cube = qs.VolatilityCubeConfiguration.from_dict({
+       "market_index": "SOFR",
+       "volatility_type": "Normal",
+       "smile_model": {"Sabr": {"beta": 0.0, "shift": 0.0}},
+       "extrapolation_policy": "Flat",
+       "quotes": [
+           "Swaption_USD_SOFR_1Y_5Y_ATM_Normal",
+           "SabrRho_Swaption_USD_SOFR_1Y_5Y",
+           "SabrNu_Swaption_USD_SOFR_1Y_5Y",
+       ],
+   })
+
+The ATM quote uses the configuration's ``volatility_type``. When an option is
+priced, the library solves for ``alpha`` so that the smile matches the ATM
+quote at that option's forward, so the ATM price is reproduced for any curve.
+Between nodes, the ATM volatility, ``rho``, and ``nu`` are interpolated linearly
+in expiry and tenor, and ``extrapolation_policy`` applies outside them. A SABR
+market requires ``smile_type`` ``"Strike"``. Sensitivity reports show the
+exposure to each of the three quotes per node, and curve sensitivities include
+the move of the smile with the forward.
+
+An FX surface is keyed by its pair, given in a dictionary as
+``{"FxPair": {"base": "EUR", "quote": "USD"}}`` or in Python as
+``MarketIndex.fx_pair("EUR", "USD")``. Strikes and forwards are quote currency
+per unit of base currency. FX options value with the Garman–Kohlhagen forward
+computed from ``FxStore`` and the two discount curves.
+
+``sabr_volatility`` and ``sabr_alpha_from_atm`` evaluate the same formulas
+outside a context:
+
+.. code-block:: python
+
+   alpha = qs.sabr_alpha_from_atm(0.009, 0.03, 2.0, beta=0.0, rho=-0.25, nu=0.45)
+   smile = [
+       qs.sabr_volatility(0.03, strike, 2.0, alpha, 0.0, -0.25, 0.45)
+       for strike in (0.02, 0.03, 0.04)
+   ]
+
+Hull–White calibration and forward-market contexts read volatilities without a
+forward. They report an error for a SABR market; use an interpolated grid for
+them.
 
 ``PricerConfiguration`` chooses the pricing method for an instrument type and
 the model for each index. ``SimulationConfiguration`` describes a simulation.
@@ -273,7 +355,8 @@ Read files with Python's ``json.load`` and pass the data to the matching
        curves = qs.CurveConfiguration.from_dict_list(json.load(stream))
 
 In dictionaries, indices with parameters use tagged objects such as
-``{"Equity": "SPX"}``, ``{"Credit": "ACME"}``, or ``{"FxPair": ["EUR", "USD"]}``.
+``{"Equity": "SPX"}``, ``{"Credit": "ACME"}``, or
+``{"FxPair": {"base": "EUR", "quote": "USD"}}``.
 In Python code, prefer the typed factories, such as ``MarketIndex.equity("SPX")``,
 over display labels.
 

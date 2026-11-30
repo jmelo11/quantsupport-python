@@ -289,11 +289,13 @@ Options, calibration, and simulation
 
 Each option type has its own pricer and market inputs:
 
-- caps, floors, caplets, and floorlets use Black pricing;
+- caps, floors, caplets, and floorlets use the Black formula for Black
+  surfaces and the Bachelier formula for Normal surfaces;
 - a European equity option needs its spot fixing and its forward and dividend
   conventions;
-- a European swaption needs an explicit ``EuropeanSwaption`` and
-  ``HullWhiteClosedForm`` pricer configuration.
+- a European swaption needs an explicit ``EuropeanSwaption`` pricer
+  configuration: ``BlackClosedForm`` with a volatility cube, or
+  ``HullWhiteClosedForm`` with a Hull–White model.
 
 This swaption example reuses the simple curve market with a fixed absolute
 short-rate sigma. It illustrates the model; it is not calibrated to a
@@ -319,6 +321,53 @@ volatility surface.
            qs.Trade(swaption, reference), ["Value", "Sensitivities"],
        )
        print(option_result.price)
+
+``BlackClosedForm`` prices the swaption from the cube for its index. It uses
+the Black formula for a Black cube and the Bachelier formula for a Normal cube,
+on the forward swap rate and the fixed-leg annuity of the context curves. The
+cube is read at the expiry, the underlying tenor, the strike, and the forward
+swap rate, so a SABR cube moves with the curve. ``FairRate`` returns the
+forward swap rate.
+
+.. code-block:: python
+   :name: guide-python-sabr-swaption
+
+   sabr_quotes = {
+       "Swaption_USD_SOFR_1Y_5Y_ATM_Normal": 0.0090,
+       "SabrRho_Swaption_USD_SOFR_1Y_5Y": -0.25,
+       "SabrNu_Swaption_USD_SOFR_1Y_5Y": 0.45,
+   }
+   market = qs.QuoteStore.from_dict({
+       "reference_date": str(reference),
+       "quotes": [
+           {"identifier": f"ZeroRate_USD_SOFR_{tenor}", "mid": 0.03}
+           for tenor in ["0D", "10Y"]
+       ] + [{"identifier": key, "mid": value} for key, value in sabr_quotes.items()],
+   })
+   cube = qs.VolatilityCubeConfiguration.from_dict({
+       "market_index": "SOFR",
+       "volatility_type": "Normal",
+       "smile_model": {"Sabr": {"beta": 0.0, "shift": 0.0}},
+       "extrapolation_policy": "Flat",
+       "quotes": list(sabr_quotes),
+   })
+   black_swaption = qs.PricerConfiguration.from_dict(
+       {"instrument_type": "EuropeanSwaption", "pricer": "BlackClosedForm"}
+   )
+   sabr_context = qs.PricingContext(
+       market, [curve_spec], volatility_cubes=[cube],
+       pricer_configurations=[black_swaption], csa_policy=policy,
+   )
+   receiver = qs.EuropeanSwaption(
+       "RECEIVER-1Y5Y", reference + "1Y", reference + "6Y",
+       0.025, 1_000_000, "USD", "SOFR", swaption_type="Receiver",
+   )
+   with sabr_context:
+       sabr_result = sabr_context.evaluate(
+           qs.Trade(receiver, reference), ["Value", "FairRate(0)", "Sensitivities"],
+       )
+       print(sabr_result.price, sabr_result.fair_rate)
+       print(sabr_result.sensitivities)
 
 To calibrate instead, replace the fixed parameter source with
 ``Calibrated``. Choose ``Surface`` or ``Cube`` and an explicit calibration

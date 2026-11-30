@@ -1,6 +1,7 @@
 //! Market bindings and crate-internal implementation.
 
 pub mod curves;
+pub mod sabr;
 pub mod scenario;
 pub mod snapshots;
 pub mod stores;

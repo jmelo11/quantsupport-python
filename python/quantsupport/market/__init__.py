@@ -75,6 +75,12 @@ from ..quantsupport import (
 from ..quantsupport import (
     ZeroRateTermStructure as ZeroRateTermStructure,
 )
+from ..quantsupport import (
+    sabr_alpha_from_atm as sabr_alpha_from_atm,
+)
+from ..quantsupport import (
+    sabr_volatility as sabr_volatility,
+)
 
 __all__ = [
     "ForwardMarketConfiguration",
@@ -102,4 +108,6 @@ __all__ = [
     "VolatilitySurface",
     "VolatilityCube",
     "Simulation",
+    "sabr_volatility",
+    "sabr_alpha_from_atm",
 ]

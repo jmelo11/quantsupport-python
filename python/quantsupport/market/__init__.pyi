@@ -48,7 +48,104 @@ __all__ = [
     "VolatilitySurface",
     "VolatilityCube",
     "Simulation",
+    "sabr_volatility",
+    "sabr_alpha_from_atm",
 ]
+
+def sabr_volatility(
+    forward: float,
+    strike: float,
+    expiry: float,
+    alpha: float,
+    beta: float,
+    rho: float,
+    nu: float,
+    volatility_type: VolatilityType | str | None = None,
+    shift: float = 0.0,
+) -> float:
+    """Return the Hagan (2002) SABR implied volatility at one strike.
+
+    Parameters
+    ----------
+    forward : float
+        Forward rate or price of the underlying.
+    strike : float
+        Absolute strike, in the same units as ``forward``.
+    expiry : float
+        Time to expiry in years.
+    alpha : float
+        Initial volatility level, strictly positive.
+    beta : float
+        CEV exponent in ``[0, 1]``.
+    rho : float
+        Forward-volatility correlation, strictly between -1 and 1.
+    nu : float
+        Volatility of volatility per square-root year, non-negative.
+    volatility_type : VolatilityType or str, optional
+        ``"Normal"`` (default) for a Bachelier volatility in forward units per
+        square-root year, or ``"Black"`` for a lognormal volatility.
+    shift : float, optional
+        Displacement added to forward and strike (shifted SABR). Defaults to 0.
+
+    Returns
+    -------
+    float
+        Implied volatility in the requested convention. With ``shift`` and
+        ``"Black"`` it is a shifted-lognormal volatility.
+
+    Raises
+    ------
+    QuantSupportValueError
+        For invalid parameters, or a non-positive shifted forward or strike
+        when the formula needs logarithms (Black, or Normal with ``beta > 0``).
+    """
+    ...
+
+def sabr_alpha_from_atm(
+    atm_volatility: float,
+    forward: float,
+    expiry: float,
+    beta: float,
+    rho: float,
+    nu: float,
+    volatility_type: VolatilityType | str | None = None,
+    shift: float = 0.0,
+) -> float:
+    """Return the SABR ``alpha`` that reproduces an at-the-money volatility.
+
+    Parameters
+    ----------
+    atm_volatility : float
+        Quoted ATM volatility in the convention of ``volatility_type``.
+    forward : float
+        Forward rate or price of the underlying.
+    expiry : float
+        Time to expiry in years.
+    beta : float
+        CEV exponent in ``[0, 1]``.
+    rho : float
+        Forward-volatility correlation, strictly between -1 and 1.
+    nu : float
+        Volatility of volatility per square-root year, non-negative.
+    volatility_type : VolatilityType or str, optional
+        ``"Normal"`` (default) or ``"Black"``.
+    shift : float, optional
+        Displacement added to the forward (shifted SABR). Defaults to 0.
+
+    Returns
+    -------
+    float
+        The smallest positive ``alpha`` whose Hagan ATM volatility equals
+        ``atm_volatility``.
+
+    Raises
+    ------
+    QuantSupportValueError
+        For invalid parameters or a forward outside the model domain.
+    QuantSupportError
+        When no positive ``alpha`` reproduces the ATM volatility.
+    """
+    ...
 
 @final
 class SnapshotSelectionRule:
@@ -1046,9 +1143,13 @@ class VolatilitySurfaceConfiguration:
         obj : mapping
             Required ``market_index`` and ``quotes`` (quote identifiers), plus
             optional ``volatility_type`` (defaults to ``"Black"``),
-            ``smile_type`` (defaults to ``"Strike"``), and
-            ``extrapolation_policy`` (defaults to ``"Reject"``).
-            ``"Flat"`` clamps out-of-grid queries to the boundary. Typed index
+            ``smile_type`` (defaults to ``"Strike"``),
+            ``extrapolation_policy`` (defaults to ``"Reject"``), and
+            ``smile_model`` (defaults to ``"Interpolated"``).
+            ``"Flat"`` clamps out-of-grid queries to the boundary.
+            ``{"Sabr": {"beta": 0.5, "shift": 0.0}}`` builds a SABR smile per
+            expiry from an ATM volatility quote and ``SabrRho``/``SabrNu``
+            quotes; it requires ``smile_type`` ``"Strike"``. Typed index
             and volatility/smile enums are normalized; serialized values use
             native case-sensitive names. Unknown fields are rejected.
 
@@ -1108,10 +1209,14 @@ class VolatilityCubeConfiguration:
             Required ``market_index`` and ``quotes`` (quote identifiers across
             expiries, underlying tenors, and smile coordinates). Optional
             ``volatility_type`` defaults to ``"Black"``, ``smile_type`` to
-            ``"Strike"``, and ``extrapolation_policy`` to ``"Reject"``;
-            ``"Flat"`` clamps queries at the grid boundary. Typed index and
-            volatility/smile enums are normalized; serialized values use native
-            case-sensitive names. Unknown fields are rejected.
+            ``"Strike"``, ``extrapolation_policy`` to ``"Reject"``, and
+            ``smile_model`` to ``"Interpolated"``; ``"Flat"`` clamps queries
+            at the grid boundary. ``{"Sabr": {"beta": 0.0, "shift": 0.0}}``
+            builds a SABR smile per expiry and tenor from an ATM volatility
+            quote and ``SabrRho``/``SabrNu`` quotes; it requires
+            ``smile_type`` ``"Strike"``. Typed index and volatility/smile
+            enums are normalized; serialized values use native case-sensitive
+            names. Unknown fields are rejected.
 
         Returns
         -------

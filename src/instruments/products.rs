@@ -21,9 +21,9 @@ use quantsupport::prelude::{
     FixFloatCrossCurrencySwapTrade, FixedRateBond as QsFixedRateBond, FixedRateBondTrade,
     FixedRateDeposit as QsFixedRateDeposit, FixedRateDepositTrade, FloatFloatCrossCurrencySwap,
     FloatFloatCrossCurrencySwapTrade, FloatingRateNote as QsFloatingRateNote,
-    FloatingRateNoteTrade, Frequency, FxEuropeanOptionTrade, FxForwardTrade, IntoContingentClaims,
-    LegsProvider, MakeBasisSwap, MakeCapFloor, MakeFixFloatCrossCurrencySwap, MakeFixedRateBond,
-    MakeFixedRateDeposit, MakeFloatFloatCrossCurrencySwap, MakeFloatingRateNote,
+    FloatingRateNoteTrade, Frequency, FxEuropeanOptionTrade, FxForwardTrade, FxPair,
+    IntoContingentClaims, LegsProvider, MakeBasisSwap, MakeCapFloor, MakeFixFloatCrossCurrencySwap,
+    MakeFixedRateBond, MakeFixedRateDeposit, MakeFloatFloatCrossCurrencySwap, MakeFloatingRateNote,
     MakeFxEuropeanOption, MakeFxForward, MakeInstrument, MakeRateFutures, MakeSteppedCouponBond,
     MakeSwap, MarketIndex, PaymentStructure, RateDefinition, RateFutures as QsRateFutures,
     RateFuturesTrade, Recorded, SteppedCouponBondTrade, Strike, Swap as QsSwap, SwapTrade,
@@ -1625,6 +1625,7 @@ impl FxOptionPy {
             .with_option_type(self.option_type)
             .with_base_currency(self.base_currency)
             .with_quote_currency(self.quote_currency)
+            .with_pair(FxPair::new(self.base_currency, self.quote_currency).map_err(qs_err)?)
             .build()
             .map_err(qs_err)?;
         Ok(FxEuropeanOptionTrade::new(

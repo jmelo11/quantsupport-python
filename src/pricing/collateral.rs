@@ -1,6 +1,8 @@
 //! Python bindings for the native collateral and fixed-income curve policies.
+use std::collections::HashMap;
+
 use crate::common::conversion::{extract_currency, extract_market_index, from_py, qs_err};
-use pyo3::prelude::*;
+use pyo3::{prelude::*, types::PyDict};
 use quantsupport::prelude::{
     Currency, FixedIncomeDiscountPolicy as QsFixedIncomePolicy, MarketIndex,
     SingleCurveCSADiscountPolicy as QsCsaPolicy,
@@ -17,34 +19,53 @@ use quantsupport::prelude::{
 pub struct SingleCurveCSADiscountPolicy {
     collateral_currency: Currency,
     collateral_index: MarketIndex,
+    collateral_curves: Vec<(Currency, MarketIndex)>,
 }
 impl From<QsCsaPolicy> for SingleCurveCSADiscountPolicy {
     fn from(policy: QsCsaPolicy) -> Self {
         Self {
             collateral_currency: policy.base_currency(),
             collateral_index: policy.collateral_index().clone(),
+            collateral_curves: policy.collateral_curves().to_vec(),
         }
     }
 }
 
 impl SingleCurveCSADiscountPolicy {
     pub fn build(&self) -> QsCsaPolicy {
-        QsCsaPolicy::new(self.collateral_index.clone(), self.collateral_currency)
+        let mut policy = QsCsaPolicy::new(self.collateral_index.clone(), self.collateral_currency);
+        for (currency, index) in &self.collateral_curves {
+            policy = policy.with_collateral_curve(*currency, index.clone());
+        }
+        policy
     }
 }
 #[pymethods]
 impl SingleCurveCSADiscountPolicy {
     #[new]
+    #[pyo3(signature = (collateral_currency, collateral_index, collateral_curves = None))]
     fn new(
         collateral_currency: &Bound<'_, PyAny>,
         collateral_index: &Bound<'_, PyAny>,
+        collateral_curves: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<Self> {
-        Ok(Self {
-            collateral_currency: extract_currency(collateral_currency)?,
-            collateral_index: extract_market_index(collateral_index)?,
-        })
+        let mut curves = Vec::new();
+        for (currency, index) in collateral_curves
+            .into_iter()
+            .flat_map(|curves| curves.iter())
+        {
+            curves.push((extract_currency(&currency)?, extract_market_index(&index)?));
+        }
+        Ok(Self::from(
+            Self {
+                collateral_currency: extract_currency(collateral_currency)?,
+                collateral_index: extract_market_index(collateral_index)?,
+                collateral_curves: curves,
+            }
+            .build(),
+        ))
     }
-    /// Builds a policy from collateral_currency and collateral_index.
+    /// Builds a policy from collateral_currency, collateral_index and optional collateral_curves.
     #[staticmethod]
     fn from_dict(obj: &Bound<'_, PyAny>) -> PyResult<Self> {
         #[derive(serde::Deserialize)]
@@ -52,12 +73,38 @@ impl SingleCurveCSADiscountPolicy {
         struct Input {
             collateral_currency: Currency,
             collateral_index: MarketIndex,
+            #[serde(default)]
+            collateral_curves: HashMap<Currency, MarketIndex>,
         }
         let input: Input = from_py(obj, "CSA policy")?;
-        Ok(Self {
-            collateral_currency: input.collateral_currency,
-            collateral_index: input.collateral_index,
-        })
+        Ok(Self::from(
+            Self {
+                collateral_currency: input.collateral_currency,
+                collateral_index: input.collateral_index,
+                collateral_curves: input.collateral_curves.into_iter().collect(),
+            }
+            .build(),
+        ))
+    }
+    /// Per-currency discount curves that replace the collateral curves.
+    #[getter]
+    fn collateral_curves(
+        &self,
+    ) -> Vec<(
+        crate::common::enums::Currency,
+        crate::common::enums::MarketIndex,
+    )> {
+        self.collateral_curves
+            .iter()
+            .map(|(currency, index)| {
+                (
+                    (*currency).into(),
+                    crate::common::enums::MarketIndex {
+                        inner: index.clone(),
+                    },
+                )
+            })
+            .collect()
     }
     #[getter]
     fn collateral_currency(&self) -> crate::common::enums::Currency {
@@ -70,7 +117,9 @@ impl SingleCurveCSADiscountPolicy {
         }
     }
     fn to_dict<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        pythonize::pythonize(py, &serde_json::json!({"collateral_currency": self.collateral_currency, "collateral_index": self.collateral_index})).map_err(qs_err)
+        let curves: HashMap<Currency, MarketIndex> =
+            self.collateral_curves.iter().cloned().collect();
+        pythonize::pythonize(py, &serde_json::json!({"collateral_currency": self.collateral_currency, "collateral_index": self.collateral_index, "collateral_curves": curves})).map_err(qs_err)
     }
 }
 
