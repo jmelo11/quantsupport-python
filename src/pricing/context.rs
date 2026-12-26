@@ -6,6 +6,8 @@
 //! [`SingleCurveCSADiscountPolicy`]. Entering the `with` block enables request-driven market construction;
 //! leaving it stops the capture and releases all constructed market data.
 
+mod script;
+
 use crate::{
     common::conversion::{extract_level, extract_market_index, extract_requests, qs_err},
     instruments::{
@@ -42,20 +44,18 @@ use pyo3::{prelude::*, types::PyType};
 use quantsupport::{
     prelude::{
         BackwardFourierEvolutionBondPricer, BasisSwap as QsBasisSwap, BasisSwapTrade,
-        BlackEuropeanOptionPricer, BondPricer, CalibrationSource, CdsPricer,
-        ClosedFormBlackCapPricer, ClosedFormBlackCapletPricer, ConstructedElementRequest,
-        ConstructedElementStore, DayCounter, DiscountedCashflowPricer,
-        EvaluationResults as QsEvaluationResults, FixFloatCrossCurrencySwap as QsFixFloatXccy,
-        FixFloatCrossCurrencySwapTrade, FixedIncomeDiscountPolicy,
-        FixedRateDeposit as QsFixedRateDeposit, FixedRateDepositTrade, FloatFloatCrossCurrencySwap,
-        FloatFloatCrossCurrencySwapTrade, FloatingRateNote as QsFloatingRateNote,
-        FloatingRateNoteTrade, FxEuropeanOptionPricer, FxForwardPricer, InstrumentType, Level,
-        LgmMarketModel, LgmRateModel, LoanPricer, MarketData, MarketDataProvider,
-        MarketDataRequest, ModelConfiguration, ParameterSource, PortfolioPricer, Pricer,
-        PricerImplementation, PricingContext as QsPricingContext, QSError, QuoteSelector,
-        QuoteStore as QsQuoteStore, RateFuturesPricer, Recorded, Recording, Request as QsRequest,
-        RiskContext as QsRiskContext, Scalar, ScriptEngine, Swap as QsSwap, SwapTrade,
-        TreeBasedBondPricer, XvaEngine,
+        BlackEuropeanOptionPricer, BondPricer, CdsPricer, ClosedFormBlackCapPricer,
+        ClosedFormBlackCapletPricer, ConstructedElementRequest, ConstructedElementStore,
+        DiscountedCashflowPricer, EvaluationResults as QsEvaluationResults,
+        FixFloatCrossCurrencySwap as QsFixFloatXccy, FixFloatCrossCurrencySwapTrade,
+        FixedIncomeDiscountPolicy, FixedRateDeposit as QsFixedRateDeposit, FixedRateDepositTrade,
+        FloatFloatCrossCurrencySwap, FloatFloatCrossCurrencySwapTrade,
+        FloatingRateNote as QsFloatingRateNote, FloatingRateNoteTrade, FxEuropeanOptionPricer,
+        FxForwardPricer, InstrumentType, Level, LoanPricer, MarketData, MarketDataProvider,
+        MarketDataRequest, PortfolioPricer, Pricer, PricerImplementation,
+        PricingContext as QsPricingContext, QSError, QuoteSelector, QuoteStore as QsQuoteStore,
+        RateFuturesPricer, Recorded, Recording, Request as QsRequest, RiskContext as QsRiskContext,
+        Swap as QsSwap, SwapTrade, TreeBasedBondPricer, XvaEngine,
     },
     utils::errors::Result as QsResult,
 };
@@ -999,173 +999,7 @@ impl PricingContext {
         let script = script
             .extract::<ScriptedProduct>()
             .or_else(|_| ScriptedProduct::from_dict(script))?;
-        let discount_index = match script.discount_index() {
-            Some(index) => index.clone(),
-            None if script.currency() == self.inner.base_currency() => {
-                self.inner.base_index().clone()
-            }
-            None => {
-                return Err(crate::common::errors::invalid_value(
-                    "scripts outside the context base currency require an explicit discount_index",
-                ));
-            }
-        };
-        let mut assignments = HashMap::new();
-        for configuration in self.inner.pricer_configurations() {
-            for definition in self.inner.curve_configurations() {
-                let index = definition.market_index();
-                if let Some(model) = configuration.model(index) {
-                    if matches!(
-                        model,
-                        ModelConfiguration::Lgm { .. } | ModelConfiguration::HullWhite { .. }
-                    ) {
-                        assignments.insert(index.clone(), model.clone());
-                    }
-                }
-            }
-        }
-        for configuration in self.inner.simulation_configurations() {
-            if matches!(
-                configuration.model(),
-                ModelConfiguration::Lgm { .. } | ModelConfiguration::HullWhite { .. }
-            ) {
-                assignments.insert(
-                    configuration.market_index().clone(),
-                    configuration.model().clone(),
-                );
-            }
-        }
-        for configuration in script.models() {
-            assignments.insert(
-                configuration.market_index().clone(),
-                configuration.model().clone(),
-            );
-        }
-        if !assignments.contains_key(&discount_index) {
-            return Err(crate::common::errors::invalid_value(format!(
-                "no rate model configured for script discount index '{discount_index}'; supply script.models or context model configurations",
-            )));
-        }
-        let mut assignments: Vec<_> = assignments.into_iter().collect();
-        assignments.sort_by_key(|(index, _)| index.to_string());
-        let view = self.market_view()?;
-        let mut dependencies: Vec<_> = assignments
-            .iter()
-            .map(|(index, _)| ConstructedElementRequest::DiscountCurve {
-                market_index: index.clone(),
-            })
-            .collect();
-        for (_, model) in &assignments {
-            if let ModelConfiguration::Lgm {
-                parameter_source: ParameterSource::Calibrated(configuration),
-                ..
-            }
-            | ModelConfiguration::HullWhite {
-                parameter_source: ParameterSource::Calibrated(configuration),
-                ..
-            } = model
-            {
-                dependencies.push(match configuration.source() {
-                    CalibrationSource::Surface { market_index } => {
-                        ConstructedElementRequest::VolatilitySurface {
-                            market_index: market_index.clone(),
-                        }
-                    }
-                    CalibrationSource::Cube { market_index } => {
-                        ConstructedElementRequest::VolatilityCube {
-                            market_index: market_index.clone(),
-                        }
-                    }
-                });
-            }
-        }
-        let market = view
-            .handle_request(
-                &MarketDataRequest::default().with_constructed_elements_request(dependencies),
-            )
-            .map_err(qs_err)?;
-        let store = market.constructed_elements();
-        let elements = assignments
-            .iter()
-            .map(|(index, _)| {
-                store.discount_curve(index).ok_or_else(|| {
-                    crate::common::errors::invalid_value(format!(
-                        "no bootstrapped curve for script model '{index}'"
-                    ))
-                })
-            })
-            .collect::<PyResult<Vec<_>>>()?;
-        let curves: Vec<_> = elements.iter().map(|element| element.curve()).collect();
-        let reference_date = self.inner.evaluation_date();
-        let day_counter = store
-            .discount_curve(&discount_index)
-            .ok_or_else(|| {
-                crate::common::errors::not_found(format!(
-                    "no script discount curve '{discount_index}'"
-                ))
-            })?
-            .curve()
-            .day_counter()
-            .unwrap_or(DayCounter::Actual365);
-        let mut market_model = LgmMarketModel::new(
-            script.currency(),
-            discount_index.clone(),
-            reference_date,
-            day_counter,
-        )
-        .with_n_paths(n_paths)
-        .with_seed(seed);
-        for (((index, configuration), element), curve) in
-            assignments.iter().zip(&elements).zip(&curves)
-        {
-            let configuration = match configuration {
-                ModelConfiguration::HullWhite {
-                    alpha,
-                    parameter_source,
-                } => ModelConfiguration::Lgm {
-                    lambda: *alpha,
-                    parameter_source: parameter_source.clone(),
-                },
-                other => other.clone(),
-            };
-            let ModelConfiguration::Lgm { lambda, .. } = &configuration else {
-                return Err(crate::common::errors::invalid_value(format!(
-                    "script rate model '{index}' must be Lgm or HullWhite",
-                )));
-            };
-            if !lambda.is_finite() || *lambda < 0.0 {
-                return Err(crate::common::errors::invalid_value(
-                    "rate model mean reversion must be finite and non-negative",
-                ));
-            }
-            let plain_curve = element.to_f64_term_structure(day_counter).map_err(qs_err)?;
-            let resolved = LgmRateModel::from_configuration(
-                &configuration,
-                &plain_curve,
-                store,
-                &view,
-                self.inner.quote_level(),
-            )
-            .map_err(qs_err)?;
-            let schedule = resolved
-                .sigma_schedule()
-                .iter()
-                .map(|(time, sigma)| (*time, Recorded::scalar(*sigma)))
-                .collect();
-            let rate_model =
-                LgmRateModel::new_piecewise(Recorded::scalar(*lambda), schedule, &**curve)
-                    .map_err(qs_err)?;
-            market_model.add_curve_model(index.clone(), rate_model);
-        }
-        ScriptEngine::new(
-            script.event_stream()?,
-            reference_date,
-            script.currency(),
-            discount_index,
-        )
-        .map_err(qs_err)?
-        .evaluate(&mut market_model, script.result_variable())
-        .map_err(qs_err)
+        self.price_script(&script, n_paths, seed)
     }
 
     /// Evaluates a trade or portfolio through the context's pricing policies.
