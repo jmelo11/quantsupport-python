@@ -225,6 +225,11 @@ class PricerConfiguration:
     HullWhiteClosedForm, provide a HullWhite model with a fixed short-rate
     volatility for the instrument's market index. Native pricers validate
     product-specific model inputs at evaluation.
+
+    EquityEuropeanOption defaults to BlackClosedForm. Select BlackMonteCarlo
+    to use stored paths with an exact observation on the expiry date. Path
+    generation is held fixed when computing sensitivities. FxEuropeanOption
+    supports BlackClosedForm only.
     """
 
     def __repr__(self) -> str: ...

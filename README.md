@@ -158,8 +158,7 @@ The cashflow tables:
 - Date columns use pandas datetime types, with `NaT` for a missing date.
 - `result.cashflow_summary` totals each payment date into net coupon interest,
   signed capital (redemptions and advances), other payments (fixed fees of type
-  `ConstantAmount`), and total. It reports payments only; it does not spread interest over accrual
-  periods.
+  `ConstantAmount`), and total. Interest is reported on the payment date.
 
 To learn the portfolio workflow, start with
 [How a portfolio works](examples/sensitivity/portfolio.ipynb). It covers
@@ -184,6 +183,14 @@ indices, a check against individual positions, and optional CSV exports.
   in a portfolio, with `context.evaluate(...)`. Set fair-rate and refinancing
   options with `PricerConfiguration.loan(...)`, and the discount curve with
   `context.fixed_income_policy`.
+- **Equity options** use `BlackClosedForm` by default. To average simulated
+  payoffs, set the `EquityEuropeanOption` pricer to `BlackMonteCarlo` and supply
+  a simulation for the same equity index with an observation on the expiry date.
+  The simulated prices stay fixed when computing sensitivities. The reported
+  risk covers payment discounting and currency conversion. Rebuild the paths
+  after perturbing the equity price or volatility to estimate delta or vega.
+- **FX options** support `BlackClosedForm`. An unsupported model selection
+  raises an error before requesting market data.
 - **Scripting**: `context.evaluate_script` returns the average value of each
   numeric script variable. It does not return sensitivity or cashflow tables.
   Configure rate models explicitly. With a finite number of paths, raw cashflow
@@ -285,7 +292,9 @@ cargo test -p quantsupport-py python_dict_and_script_contracts -- --nocapture
 - On Windows, add the Python runtime DLL directories to `PATH` so tests can
   link and load.
 - Put new native product implementations under `src/instruments/` and their
-  dispatch under `src/pricing/`.
+  dispatch in `src/pricing/context/dispatch.rs`. Group contract definitions
+  by asset class in `src/instruments/products/` and re-export the Python
+  classes from `src/instruments/products.rs`.
 
 ### Build the documentation
 

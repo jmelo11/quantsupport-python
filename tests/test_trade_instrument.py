@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pandas as pd
 import quantsupport as qs
+from market_fixtures import zero_rate_quotes
 
 
 class TradeInstrumentTests(unittest.TestCase):
@@ -627,6 +628,92 @@ class TradeInstrumentTests(unittest.TestCase):
             zero_table = context.evaluate(zero, ["Cashflows"]).cashflows
             self.assertTrue((zero_table.amount == 0.0).all())
         self.assertEqual(instrument.notional, 1_000_000)
+
+    def equity_simulation_context(self, today, index):
+        """Use separate equity financing and USD discount rates, with one simulated date."""
+        curves = []
+        quotes = []
+        for market, name, rate in ((index, "EQ:SPX", 0.04), ("SOFR", "SOFR", 0.03)):
+            points = zero_rate_quotes(name, ["0D", "2Y"], [rate, rate], "USD")
+            labels = [point["identifier"] for point in points]
+            curves.append(qs.CurveConfiguration(market, labels, "Actual365", "Linear"))
+            quotes.extend(points)
+        fixings = qs.FixingStore()
+        fixings.add(index, today, 100.0)
+        simulation = qs.SimulationConfiguration.from_dict(
+            {
+                "market_index": index,
+                "model": {
+                    "BrownianMotion": {
+                        "parameter_source": {"Fixed": {"volatility": 0.20}}
+                    }
+                },
+                "n_paths": 64,
+                "seed": 42,
+                "horizon": "1Y",
+                "frequency": "Annual",
+            }
+        )
+        pricer = qs.PricerConfiguration.from_dict(
+            {"instrument_type": "EquityEuropeanOption", "pricer": "BlackMonteCarlo"}
+        )
+        return qs.PricingContext(
+            qs.QuoteStore.from_dict({"reference_date": str(today), "quotes": quotes}),
+            curves,
+            fixings=fixings,
+            simulations=[simulation],
+            pricer_configurations=[pricer],
+            csa_policy=qs.SingleCurveCSADiscountPolicy("USD", "SOFR"),
+        )
+
+    def test_equity_option_discounts_simulated_payoffs_and_reverses_sale_risk(self):
+        today = qs.Date(2026, 2, 24)
+        expiry = today + "1Y"
+        index = {"Equity": "SPX"}
+        option = qs.EquityOption("SPX-CALL", index, expiry, 100.0, "Call")
+        with self.equity_simulation_context(today, index) as context:
+            terminal_prices = context.simulation(index).paths()[str(expiry)]
+            mean_payoff = (terminal_prices - 100.0).clip(lower=0).mean()
+            expected = 10 * mean_payoff * context.curve("SOFR").discount_factor(expiry)
+            requests = ["Value", "Sensitivities"]
+            bought = context.evaluate(qs.Trade(option, today, notional=10), requests)
+            sold = context.evaluate(
+                qs.Trade(option, today, qs.Side.PayShort, notional=10), requests
+            )
+            self.assertGreater(expected, 0)
+            self.assertAlmostEqual(bought.price, expected, places=10)
+            self.assertAlmostEqual(sold.price, -expected, places=10)
+            sale_risk = dict(sold.raw_sensitivities)
+            self.assertTrue(any(value for _, value in bought.raw_sensitivities))
+            for label, amount in bought.raw_sensitivities:
+                self.assertAlmostEqual(sale_risk[label], -amount, places=10)
+
+    def test_equity_simulation_requires_the_exact_expiry_date(self):
+        today = qs.Date(2026, 2, 24)
+        index = {"Equity": "SPX"}
+        option = qs.EquityOption("OFF-GRID", index, today + "6M", 100.0, "Call")
+        with self.equity_simulation_context(today, index) as context:
+            with self.assertRaisesRegex(qs.QuantSupportError, "no observation at expiry"):
+                context.evaluate(qs.Trade(option, today))
+
+    def test_unsupported_option_models_fail_before_market_data_requests(self):
+        today = qs.Date(2026, 2, 24)
+        expiry = today + "1Y"
+        equity = qs.EquityOption("SPX", {"Equity": "SPX"}, expiry, 100.0, "Call")
+        fx = qs.FxOption("EUR-USD", expiry, 1.10, "Call", "EUR", "USD")
+        for family, model, contract in [
+            ("EquityEuropeanOption", "HullWhiteClosedForm", equity),
+            ("FxEuropeanOption", "BlackMonteCarlo", fx),
+        ]:
+            with self.subTest(family=family):
+                context = self.make_context()
+                context.pricer_configurations = [
+                    qs.PricerConfiguration.from_dict(
+                        {"instrument_type": family, "pricer": model}
+                    )
+                ]
+                with context, self.assertRaisesRegex(qs.QuantSupportError, family):
+                    context.evaluate(qs.Trade(contract, today))
 
     def test_swaptions_use_shared_surface_and_cube_calibration(self):
         date = qs.Date(2026, 2, 24)
