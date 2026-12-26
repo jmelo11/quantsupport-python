@@ -75,7 +75,14 @@ How scenarios work:
 An Absolute shock adds a value in the target's units. A Relative shock
 multiplies by ``1 + value``.
 
-A target selects quotes as follows. If it equals a quote identifier, that quote
+Use ``qs.Shock.exact(identifier, 0.0001, qs.ScenarioType.Absolute)`` to
+raise a single decimal rate quote by one basis point. The complete identifier
+must match, ignoring ASCII case. Use ``shock.is_exact`` to check the mode and
+``shock.matches(identifier)`` to check each candidate. A quote store rejects
+duplicate identifiers even when their capitalization differs.
+
+The usual ``qs.Shock(target, value, shock_type)`` constructor selects quote
+families. If the target equals a quote identifier, that quote
 matches. Otherwise the target is split at underscores, and a quote matches if
 its identifier contains all of those parts (set membership, ignoring case,
 order, and repeats). So a full identifier is **not an exact-only selector**.
@@ -223,8 +230,9 @@ effective fixing indices, and signed notionals. Compatible coupons are merged
 with weighted rates or spreads. In the notebook, the two deposits combine into
 400,000 at 5.5%. SOFR and TermSOFR3m coupons, and coupons with opposite
 directions, stay separate. ``result.cashflow_summary`` gives interest, capital,
-other, and total amounts per payment date. It does not spread interest over
-accrual periods. Sensitivities are calculated trade by trade and then added.
+other, and total amounts per payment date and currency. A fixed fee has type
+``ConstantAmount`` and contributes to ``other``. Redemptions and disbursements
+contribute to capital. Sensitivities are calculated trade by trade and then added.
 
 To combine results, value each ``Trade`` under the same market assumptions,
 then add up values and risk labels that are compatible. Two opposite positions
@@ -327,29 +335,29 @@ which are before margin. Where configured, a funding-spread zero curve can be
 added on top of a funding index. There is no separate ``FundingSpreadCurve``
 class.
 
-Read XVA sensitivity labels carefully:
+XVA sensitivities and CDS spread risk
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-- With ``credit_index``, CVA sensitivities are with respect to the survival
-  probabilities at the credit curve's nodes. A ``CVA.<label>`` row is
-  :math:`\partial\mathrm{XVA}/\partial S(T_k)`, even when the label looks like a
-  CDS quote. It is not a sensitivity to the CDS spread, because the credit
-  curve's calibration is not included.
-- With a funding curve, FVA sensitivities (prefixed ``FVA.``) are with respect
-  to the derived funding-spread pillars, not the original funding quotes. The
-  funding curve's calibration is not included either.
-- Flat ``credit_spread`` and ``funding_spread`` parameters keep their decimal
-  rate units.
+``adjustments.sensitivities`` contains derivatives per unit change in the
+named parameter. With a credit curve, ``CVA.survival_per_unit`` identifies
+a survival probability at one date. With a funding index,
+``FVA.derived_forward_spread_per_unit`` identifies an implied forward spread.
+Flat credit and funding spreads use decimal annual rates.
 
-Do not scale a survival-probability sensitivity as if it were a CDS-spread
-DV01. Ordinary CDS pricing calculates its sensitivities separately; read them
-on their own terms.
+To measure CVA risk to CDS par spreads, set ``credit_index`` on the CSA and
+supply the corresponding credit curve. Call
+``context.run_xva(config, netting_sets, include_cs01=True)`` and read the
+result's ``cs01`` table. Each row gives the signed change in CVA in reporting
+currency for a one basis point increase in the named CDS quote. The projection
+uses the credit bootstrap Jacobian, holding exposure, recovery, funding and
+system discount factors fixed. The ``amount_per_bp`` column already includes
+the factor of 0.0001. Flat credit spreads have no CDS quote mapping and
+produce no rows. The default ``include_cs01=False`` leaves the table empty.
 
 System/base discount factors used in the XVA calculation are numerical
 snapshots held fixed, so they contribute no system-curve risk.
 Calibrated sigma also omits curve/strike recalibration terms.
-Treat the returned sensitivities as partial risks. Check a proposed hedge with a full market revaluation; do not
-treat a quote-like label as a full derivative with respect to that market
-quote.
+Check a proposed hedge with a full market revaluation to capture these dependencies.
 
 Thresholds, minimum transfer amount, recovery, credit and funding indices, and
 the model, path, and date grid are all economic or numerical assumptions.

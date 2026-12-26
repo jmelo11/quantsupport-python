@@ -116,6 +116,13 @@ class DictAndScriptTests(unittest.TestCase):
                     == report["model_price"] - report["market_price"]
                 ).all()
             )
+            self.assertTrue(
+                (
+                    report["schedule_residual"]
+                    == report["schedule_price"] - report["market_price"]
+                ).all()
+            )
+            self.assertGreater(report["schedule_residual"].abs().max(), 1e-8)
         fixed = qs.SimulationConfiguration.from_dict(
             {
                 "market_index": "SOFR",

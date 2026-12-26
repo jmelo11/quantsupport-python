@@ -12,6 +12,7 @@ from quantsupport import time
 NEW_INDICES = (
     "FedFunds",
     "CDI",
+    "IBR",
     "DESTR",
     "KOFR",
     "ZARONIA",
@@ -97,6 +98,27 @@ class MarketConventionTests(unittest.TestCase):
         )
         self.assertTrue(calendar.is_business_day("2026-02-14"))
         self.assertEqual(qs.Calendar.Sweden.adjust("2026-06-19"), qs.Date(2026, 6, 22))
+
+    def test_colombian_overnight_index_and_observed_holidays(self):
+        calendar = qs.Calendar.Colombia
+        self.assertTrue(calendar.is_business_day("2026-03-19"))
+        self.assertTrue(calendar.is_holiday("2026-03-23"))  # St Joseph's Day observed.
+        self.assertTrue(calendar.is_holiday("2026-08-07"))  # Battle of Boyacá.
+        quotes = qs.QuoteStore.from_dict(
+            {
+                "reference_date": "2026-02-24",
+                "quotes": [
+                    {"identifier": "FixedRateDeposit_COP_IBR_1D", "mid": 0.08},
+                    {"identifier": "OIS_COP_IBR_2Y", "mid": 0.085},
+                ],
+            }
+        )
+        curve = qs.CurveConfiguration(qs.MarketIndex.IBR, quotes.identifiers())
+        with qs.PricingContext(
+            quotes, [curve], csa_policy=qs.SingleCurveCSADiscountPolicy("COP", "IBR")
+        ) as context:
+            factor = context.curve("IBR").discount_factor("2028-02-24")
+            self.assertTrue(0 < factor < 1)
 
     def test_snapshot_select_restores_every_added_index(self):
         store = qs.MarketSnapshotStore()

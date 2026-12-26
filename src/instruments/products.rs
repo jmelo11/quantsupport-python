@@ -1582,6 +1582,11 @@ impl FxForwardPy {
         fixing_date: Option<&Bound<'_, PyAny>>,
         settlement_currency: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<PyClassInitializer<Self>> {
+        if fixing_date.is_some() != settlement_currency.is_some() {
+            return Err(crate::common::errors::invalid_value(
+                "NDFs require both fixing_date and settlement_currency",
+            ));
+        }
         Ok(
             PyClassInitializer::from(Instrument::new(identifier.clone())).add_subclass(Self {
                 identifier: identifier.clone(),
@@ -1856,12 +1861,13 @@ pub struct CapFloorPy {
     pub currency: Currency,
     pub cap_floor_type: CapFloorType,
     pub frequency: Frequency,
+    pub day_counter: Option<DayCounter>,
 }
 
 impl CapFloorPy {
     /// Builds the trade for pricing.
     pub fn build_trade(&self, position: &Trade) -> PyResult<CapFloorTrade> {
-        let instrument: QsCapFloor = MakeCapFloor::default()
+        let mut builder = MakeCapFloor::default()
             .with_identifier(self.identifier.clone())
             .with_start_date(self.start_date)
             .with_maturity_date(self.maturity_date)
@@ -1871,9 +1877,16 @@ impl CapFloorPy {
             .with_currency(self.currency)
             .with_side(position.side())
             .with_cap_floor_type(self.cap_floor_type)
-            .with_frequency(self.frequency)
-            .build()
-            .map_err(qs_err)?;
+            .with_frequency(self.frequency);
+        if let Some(day_counter) = self.day_counter {
+            let index_rate = self
+                .market_index
+                .rate_index_details()
+                .map_err(qs_err)?
+                .rate_definition();
+            builder = builder.with_rate_definition(index_rate.with_day_counter(day_counter));
+        }
+        let instrument: QsCapFloor = builder.build().map_err(qs_err)?;
         Ok(CapFloorTrade::new(
             instrument,
             position.trade_date()?,
@@ -1897,6 +1910,7 @@ impl CapFloorPy {
         market_index,
         cap_floor_type,
         frequency = None,
+        day_counter = None,
     ))]
     fn new(
         identifier: String,
@@ -1908,10 +1922,12 @@ impl CapFloorPy {
         market_index: &Bound<'_, PyAny>,
         cap_floor_type: &Bound<'_, PyAny>,
         frequency: Option<&Bound<'_, PyAny>>,
+        day_counter: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<PyClassInitializer<Self>> {
         Ok(
             PyClassInitializer::from(Instrument::new(identifier.clone())).add_subclass(Self {
                 identifier: identifier.clone(),
+                day_counter: day_counter.map(extract_day_counter).transpose()?,
                 start_date: extract_date(start_date)?,
                 maturity_date: extract_date(maturity_date)?,
                 strike,
@@ -1946,12 +1962,13 @@ pub struct CapletFloorletPy {
     pub payment_date: Date,
     pub payoff_type: CapletFloorletType,
     pub strike: Strike,
+    pub day_counter: Option<DayCounter>,
 }
 
 impl CapletFloorletPy {
     /// Builds the trade for pricing.
     pub fn build_trade(&self, position: &Trade) -> PyResult<CapletFloorletTrade> {
-        let instrument = QsCapletFloorlet::new(
+        let mut instrument = QsCapletFloorlet::new(
             self.identifier.clone(),
             self.market_index.clone(),
             self.currency,
@@ -1962,6 +1979,9 @@ impl CapletFloorletPy {
             self.payoff_type,
             self.strike,
         );
+        if let Some(day_counter) = self.day_counter {
+            instrument = instrument.with_day_counter(day_counter);
+        }
         Ok(CapletFloorletTrade::new(
             instrument,
             position.trade_date()?,
@@ -1985,6 +2005,7 @@ impl CapletFloorletPy {
         currency,
         market_index,
         payoff_type,
+        day_counter = None,
     ))]
     fn new(
         identifier: String,
@@ -1996,10 +2017,12 @@ impl CapletFloorletPy {
         currency: &Bound<'_, PyAny>,
         market_index: &Bound<'_, PyAny>,
         payoff_type: &Bound<'_, PyAny>,
+        day_counter: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<PyClassInitializer<Self>> {
         Ok(
             PyClassInitializer::from(Instrument::new(identifier.clone())).add_subclass(Self {
                 identifier: identifier.clone(),
+                day_counter: day_counter.map(extract_day_counter).transpose()?,
                 market_index: extract_market_index(market_index)?,
                 currency: extract_currency(currency)?,
                 fixing_date: extract_date(fixing_date)?,
@@ -2507,6 +2530,7 @@ contract_getters! { CapFloorPy, this, py;
     currency: crate::common::enums::Currency => this.currency.into();
     cap_floor_type: crate::common::enums::CapFloorType => this.cap_floor_type.into();
     frequency: crate::common::enums::Frequency => this.frequency.into();
+    day_counter: Option<crate::common::enums::DayCounter> => this.day_counter.map(Into::into);
 }
 
 contract_getters! { CapletFloorletPy, this, py;
@@ -2518,6 +2542,7 @@ contract_getters! { CapletFloorletPy, this, py;
     payment_date: crate::time::Date => crate::time::Date { inner: this.payment_date };
     payoff_type: crate::common::enums::CapletFloorletType => this.payoff_type.into();
     strike: PyResult<Py<PyAny>> => pythonize::pythonize(py, &this.strike).map(Bound::unbind).map_err(qs_err);
+    day_counter: Option<crate::common::enums::DayCounter> => this.day_counter.map(Into::into);
 }
 
 contract_getters! { RateFuturesPy, this, py;
@@ -2779,21 +2804,21 @@ impl CreditDefaultSwapPy {
 impl CapFloorPy {
     /// Returns JSON-compatible constructor fields.
     fn to_dict<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        pythonize::pythonize(
-            py,
-            &serde_json::json!({
-                "identifier": self.identifier,
-                "start_date": self.start_date,
-                "maturity_date": self.maturity_date,
-                "strike": self.strike,
-                "notional": self.notional,
-                "market_index": self.market_index,
-                "currency": self.currency,
-                "cap_floor_type": self.cap_floor_type,
-                "frequency": self.frequency,
-            }),
-        )
-        .map_err(qs_err)
+        let mut terms = serde_json::json!({
+            "identifier": self.identifier,
+            "start_date": self.start_date,
+            "maturity_date": self.maturity_date,
+            "strike": self.strike,
+            "notional": self.notional,
+            "market_index": self.market_index,
+            "currency": self.currency,
+            "cap_floor_type": self.cap_floor_type,
+            "frequency": self.frequency,
+        });
+        if let Some(day_counter) = self.day_counter {
+            terms["day_counter"] = serde_json::json!(day_counter);
+        }
+        pythonize::pythonize(py, &terms).map_err(qs_err)
     }
 }
 
@@ -2801,21 +2826,21 @@ impl CapFloorPy {
 impl CapletFloorletPy {
     /// Returns JSON-compatible constructor fields.
     fn to_dict<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        pythonize::pythonize(
-            py,
-            &serde_json::json!({
-                "identifier": self.identifier,
-                "market_index": self.market_index,
-                "currency": self.currency,
-                "fixing_date": self.fixing_date,
-                "start_accrual_date": self.start_accrual_date,
-                "end_accrual_date": self.end_accrual_date,
-                "payment_date": self.payment_date,
-                "payoff_type": self.payoff_type,
-                "strike": self.strike,
-            }),
-        )
-        .map_err(qs_err)
+        let mut terms = serde_json::json!({
+            "identifier": self.identifier,
+            "market_index": self.market_index,
+            "currency": self.currency,
+            "fixing_date": self.fixing_date,
+            "start_accrual_date": self.start_accrual_date,
+            "end_accrual_date": self.end_accrual_date,
+            "payment_date": self.payment_date,
+            "payoff_type": self.payoff_type,
+            "strike": self.strike,
+        });
+        if let Some(day_counter) = self.day_counter {
+            terms["day_counter"] = serde_json::json!(day_counter);
+        }
+        pythonize::pythonize(py, &terms).map_err(qs_err)
     }
 }
 

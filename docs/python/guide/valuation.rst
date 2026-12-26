@@ -142,6 +142,22 @@ The context's fixed-income discount policy maps each currency to a curve. With
 discount index uses that index instead. With ``False``, the currency mapping
 always applies. A payment currency without a mapping raises an error.
 
+FX forwards and cash settlement
+---------------------------------
+
+Quote the outright forward price in units of quote currency per unit of base
+currency. A long trade buys the base currency. If a deal was quoted in points,
+use the original dealing spot to resolve the contractual ``forward_price``.
+The current spot alone cannot recover the agreed outright.
+
+For a non-deliverable forward, pass both ``fixing_date`` and
+``settlement_currency``. Omit both for physical delivery. Before fixing,
+the pricer projects the exchange rate to the fixing date. For a past fixing,
+the default policy reads the historical rate from
+``FixingStore`` under ``MarketIndex.fx_pair(base, quote)``. The pricer
+discounts to the delivery date in the selected settlement currency and
+converts the present value to the reporting currency.
+
 Issuer-callable stepped bonds
 ---------------------------------
 
@@ -201,7 +217,9 @@ of prepayment and default.
 Set the day count on each coupon. A floating coupon uses its ``day_counter``,
 or the index convention if you leave it out. A fixed coupon uses the day
 counter of its ``InterestRate``. The loan uses the same convention to amortize
-principal. ``Loan`` has no ``day_counter`` argument.
+principal. ``Loan`` has no ``day_counter`` argument. To recover an annual rate
+from an accumulation factor, use ``InterestRate.implied_rate(factor, start,
+end, day_counter, compounding, frequency)`` with the original conventions.
 
 French payments stay level until the first reset if ``amortization_rate``
 equals that reset's all-in rate, including spread and payoff bounds. Later
@@ -337,10 +355,17 @@ not a 14% strike. Do not apply the equity and FX helper's rule to rate options.
 The coordinates used to look up volatility can also differ from the payoff
 strike. Check both before comparing valuations.
 
-A built Hull–White simulation can report calibration diagnostics: identifier,
-expiry, times ``t`` and ``big_t``, market volatility, market and model prices,
-calibrated sigma, forward, strike, and the signed ``price_error`` (model minus
-market). Simulations with fixed parameters or other models may report none.
+For ``CapFloor`` and ``CapletFloorlet``, ``day_counter`` controls the payoff
+accrual fraction. It defaults to the rate index day count. The index's rate
+convention still annualizes the forward implied by the projection curve.
+For example, a SOFR caplet paying ACT/365 still uses an ACT/360 forward.
+
+A calibrated Hull–White simulation reports two fits in
+``calibration_diagnostics()``. The independently fitted sigma at each expiry
+gives ``model_price`` and ``price_error``. Repricing with the full volatility
+schedule gives ``schedule_price`` and ``schedule_residual``. Each error is
+the corresponding price minus ``market_price``, per unit of notional.
+A small independent error can coexist with a larger schedule residual.
 
 Simulated paths are stored as plain numbers. They do not keep the calibration
 inputs and carry no sensitivities to spot or volatility. This differs from

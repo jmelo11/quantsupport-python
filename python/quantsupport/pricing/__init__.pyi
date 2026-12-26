@@ -26,7 +26,7 @@ from ..market import (
     _CurrencyLike,
     _IndexLike,
 )
-from ..risk import XvaResult
+from ..risk import NettingSet, XvaConfig, XvaResult
 from ..time import (
     Compounding,
     Date,
@@ -1173,7 +1173,12 @@ class PricingContext:
         """
         ...
 
-    def run_xva(self, config: Any, netting_sets: Any) -> XvaResult:
+    def run_xva(
+        self,
+        config: XvaConfig,
+        netting_sets: Sequence[NettingSet],
+        include_cs01: bool = ...,
+    ) -> XvaResult:
         """Run native exposure simulation and XVA on the active market view.
 
         Parameters
@@ -1185,7 +1190,11 @@ class PricingContext:
         netting_sets : sequence of NettingSet
             Typed client portfolios with distinct names and their own CSA terms.
             Only instruments supported by NettingSet's native claim conversion are
-            accepted; Python pricer registrations are not used for this conversion.
+            accepted. Python pricer registrations do not affect this conversion.
+        include_cs01 : bool, optional
+            Defaults to False. True projects CVA survival derivatives onto each
+            calibrated CDS par spread and populates ``XvaResult.cs01``. Netting
+            sets with a flat credit spread contribute no CDS rows.
 
         Returns
         -------
@@ -2087,7 +2096,12 @@ class EvaluationResults:
 
     @property
     def cashflow_summary(self) -> DataFrame | None:
-        """Payments grouped by datetime payment_date and currency, with interest, capital, other and total."""
+        """Group signed payments by payment date and currency.
+
+        Coupon payments contribute to ``interest``, redemptions and disbursements
+        to ``capital``, and fixed fees (``ConstantAmount``) to ``other``.
+        The ``total`` column sums all three amounts.
+        """
         ...
 
     @property

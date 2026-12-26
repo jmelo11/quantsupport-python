@@ -18,6 +18,7 @@ use quantsupport::instruments::cashflows::{
 };
 use quantsupport::prelude::{
     CashflowType, Compounding, Date as QsDate, DayCounter, Frequency, InterestRate as QsRate,
+    RateDefinition,
 };
 
 /// An annual interest rate with the native day-count and compounding conventions.
@@ -37,6 +38,29 @@ use quantsupport::prelude::{
 pub struct InterestRate {
     pub inner: QsRate<f64>,
 }
+
+fn rate_definition(
+    day_counter: Option<&Bound<'_, PyAny>>,
+    compounding: Option<&Bound<'_, PyAny>>,
+    frequency: Option<&Bound<'_, PyAny>>,
+) -> PyResult<RateDefinition> {
+    let defaults = RateDefinition::default();
+    Ok(RateDefinition::new(
+        day_counter
+            .map(extract_day_counter)
+            .transpose()?
+            .unwrap_or(defaults.day_counter()),
+        compounding
+            .map(extract_compounding)
+            .transpose()?
+            .unwrap_or(defaults.compounding()),
+        frequency
+            .map(extract_frequency)
+            .transpose()?
+            .unwrap_or(defaults.frequency()),
+    ))
+}
+
 #[pymethods]
 impl InterestRate {
     #[new]
@@ -49,23 +73,38 @@ impl InterestRate {
     ) -> PyResult<Self> {
         finite(rate)?;
         Ok(Self {
-            inner: QsRate::new(
+            inner: QsRate::from_rate_definition(
                 rate,
-                compounding
-                    .map(extract_compounding)
-                    .transpose()?
-                    .unwrap_or(Compounding::Simple),
-                frequency
-                    .map(extract_frequency)
-                    .transpose()?
-                    .unwrap_or(Frequency::Annual),
-                day_counter
-                    .map(extract_day_counter)
-                    .transpose()?
-                    .unwrap_or(DayCounter::Actual360),
+                rate_definition(day_counter, compounding, frequency)?,
             ),
         })
     }
+
+    /// Convert a compound factor over two dates into an annual decimal rate.
+    #[staticmethod]
+    #[pyo3(signature = (compound_factor, start, end, day_counter = None, compounding = None, frequency = None))]
+    fn implied_rate(
+        compound_factor: f64,
+        start: &Bound<'_, PyAny>,
+        end: &Bound<'_, PyAny>,
+        day_counter: Option<&Bound<'_, PyAny>>,
+        compounding: Option<&Bound<'_, PyAny>>,
+        frequency: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let definition = rate_definition(day_counter, compounding, frequency)?;
+        let basis = definition.day_counter();
+        let years = basis.year_fraction(extract_date(start)?, extract_date(end)?);
+        let inner = QsRate::<f64>::implied_rate(
+            compound_factor,
+            basis,
+            definition.compounding(),
+            definition.frequency(),
+            years,
+        )
+        .map_err(qs_err)?;
+        Ok(Self { inner })
+    }
+
     #[getter]
     fn rate(&self) -> f64 {
         self.inner.rate()

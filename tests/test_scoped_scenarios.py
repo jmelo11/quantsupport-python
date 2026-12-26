@@ -74,6 +74,29 @@ class ScopedScenarioTests(unittest.TestCase):
                     target=target, value=value, shock_type=qs.ScenarioType.Absolute
                 )
 
+    def test_exact_quote_shocks_distinguish_repeated_tenors(self):
+        short = "CapletFloorlet_USD_SOFR_3M_3M_Absolute_0.04_Straddle_Black"
+        longer = short.replace("_3M_3M_", "_3M_1Y_")
+        family = qs.Shock(short, 0.01, qs.ScenarioType.Absolute)
+        exact = qs.Shock.exact(short, 0.01, qs.ScenarioType.Absolute)
+        self.assertFalse(family.is_exact)
+        self.assertTrue(family.matches(longer))
+        self.assertTrue(exact.matches(short.lower()))
+        self.assertFalse(exact.matches(longer))
+        self.assertTrue(qs.Scenario([exact]).shocks[0].is_exact)
+        with self.assertRaises(ValueError):
+            qs.Shock.exact("", 0.01, qs.ScenarioType.Absolute)
+
+    def test_duplicate_quote_identifiers_are_rejected_ignoring_case(self):
+        with self.assertRaisesRegex(qs.QuantSupportError, "duplicate quote identifier"):
+            qs.QuoteStore.from_dict({
+                "reference_date": "2026-02-24",
+                "quotes": [
+                    {"identifier": "OIS_USD_SOFR_1Y", "mid": 0.04},
+                    {"identifier": "OIS_USD_sofr_1Y", "mid": 0.05},
+                ],
+            })
+
     def test_shock_constructor_accepts_positional_and_typed_keyword_parameters(self):
         import inspect
 

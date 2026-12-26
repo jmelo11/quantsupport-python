@@ -19,8 +19,8 @@ use crate::{
 };
 use pyo3::prelude::*;
 use quantsupport::prelude::{
-    CsaTerms as QsCsaTerms, ExposureResult, MarketDataProvider, NettingSet as QsNettingSet,
-    XvaEngineConfig as QsXvaEngineConfig,
+    CdsSpreadSensitivity, CsaTerms as QsCsaTerms, ExposureResult, MarketDataProvider,
+    NettingSet as QsNettingSet, XvaEngineConfig as QsXvaEngineConfig,
 };
 
 /// XVA engine configuration (models, paths, seed, frequency).
@@ -343,11 +343,12 @@ impl ExposureProfile {
 pub struct XvaResult {
     xva_values: Vec<(String, String, f64)>,
     sensitivities: Vec<(String, f64)>,
+    cs01: Vec<CdsSpreadSensitivity>,
     exposures: Vec<ExposureProfile>,
 }
 
 impl XvaResult {
-    pub fn from_qs(res: &ExposureResult) -> Self {
+    pub fn from_qs(res: ExposureResult, cs01: Vec<CdsSpreadSensitivity>) -> Self {
         let exposures = res
             .cubes
             .iter()
@@ -361,16 +362,16 @@ impl XvaResult {
             .collect();
         let xva_values = res
             .xva_values
-            .as_deref()
             .unwrap_or_default()
-            .iter()
-            .map(|v| (v.netting_set.clone(), v.measure.clone(), v.value))
+            .into_iter()
+            .map(|value| (value.netting_set, value.measure, value.value))
             .collect();
-        let mut sensitivities: Vec<(String, f64)> = res.sensitivities.clone().unwrap_or_default();
+        let mut sensitivities = res.sensitivities.unwrap_or_default();
         sensitivities.sort_by(|a, b| a.0.cmp(&b.0));
         Self {
             xva_values,
             sensitivities,
+            cs01,
             exposures,
         }
     }
@@ -381,18 +382,18 @@ impl XvaResult {
     /// XVA values as a DataFrame with columns netting_set/measure/value.
     #[getter]
     fn xva_values<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        let mut ns = Vec::with_capacity(self.xva_values.len());
+        let mut netting_sets = Vec::with_capacity(self.xva_values.len());
         let mut measure = Vec::with_capacity(self.xva_values.len());
         let mut value = Vec::with_capacity(self.xva_values.len());
-        for (n, m, v) in &self.xva_values {
-            ns.push(n.clone());
-            measure.push(m.clone());
-            value.push(*v);
+        for (name, label, amount) in &self.xva_values {
+            netting_sets.push(name.as_str());
+            measure.push(label.as_str());
+            value.push(*amount);
         }
         dataframe(
             py,
             &[
-                ("netting_set", ns.into_pyobject(py)?.into_any()),
+                ("netting_set", netting_sets.into_pyobject(py)?.into_any()),
                 ("measure", measure.into_pyobject(py)?.into_any()),
                 ("value", value.into_pyobject(py)?.into_any()),
             ],
@@ -410,6 +411,31 @@ impl XvaResult {
             &[
                 ("parameter", labels.into_pyobject(py)?.into_any()),
                 ("value", values.into_pyobject(py)?.into_any()),
+            ],
+        )
+    }
+
+    /// CVA change in reporting currency per basis point of CDS par spread.
+    /// Empty unless include_cs01 was requested for a calibrated credit curve.
+    #[getter]
+    fn cs01<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let mut netting_sets = Vec::with_capacity(self.cs01.len());
+        let mut quotes = Vec::with_capacity(self.cs01.len());
+        let mut currencies = Vec::with_capacity(self.cs01.len());
+        let mut amounts = Vec::with_capacity(self.cs01.len());
+        for risk in &self.cs01 {
+            netting_sets.push(risk.netting_set.as_str());
+            quotes.push(risk.quote.as_str());
+            currencies.push(risk.currency.to_string());
+            amounts.push(risk.amount_per_bp);
+        }
+        dataframe(
+            py,
+            &[
+                ("netting_set", netting_sets.into_pyobject(py)?.into_any()),
+                ("quote", quotes.into_pyobject(py)?.into_any()),
+                ("currency", currencies.into_pyobject(py)?.into_any()),
+                ("amount_per_bp", amounts.into_pyobject(py)?.into_any()),
             ],
         )
     }

@@ -39,6 +39,7 @@ class TimeComponentTests(unittest.TestCase):
             "UnitedKingdom": "UnitedKingdom(Settlement)",
             "Japan": "Japan",
             "Chile": "Chile(SSE)",
+            "Colombia": "Colombia(BVC)",
         }
         for attribute, name in fixed.items():
             calendar = getattr(qs.Calendar, attribute)

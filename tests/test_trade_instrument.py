@@ -186,6 +186,12 @@ class TradeInstrumentTests(unittest.TestCase):
                         ),
                         dict(
                             payment_date="2027-01-15",
+                            type="ConstantAmount",
+                            amount=-2.0,
+                            currency="USD",
+                        ),
+                        dict(
+                            payment_date="2027-01-15",
                             type="Redemption",
                             amount=100.0,
                             currency="EUR",
@@ -207,6 +213,10 @@ class TradeInstrumentTests(unittest.TestCase):
         summary = result.cashflow_summary.set_index("currency")
         self.assertEqual(summary.loc["USD", "interest"], 6.0)
         self.assertEqual(summary.loc["USD", "capital"], 0.0)
+        self.assertEqual(summary.loc["USD", "other"], -4.0)
+        self.assertEqual(summary.loc["USD", "total"], 2.0)
+        fees = result.cashflows.query("type == 'ConstantAmount'")
+        self.assertEqual(fees.amount.tolist(), [-4.0])
         self.assertEqual(summary.loc["EUR", "capital"], 200.0)
         with self.assertRaises(qs.QuantSupportError):
             qs.Portfolio("PORTFOLIO", [])
@@ -771,7 +781,8 @@ class TradeInstrumentTests(unittest.TestCase):
         )
         with self.make_context() as context:
             for _ in range(2):
-                result = context.run_xva(config, [netting_set])
+                result = context.run_xva(config, [netting_set], include_cs01=True)
+                self.assertTrue(result.cs01.empty)
                 profile = result.exposures[0].to_dataframe()
                 self.assertTrue(pd.api.types.is_datetime64_any_dtype(profile["date"]))
                 self.assertLess(profile["epe"].abs().max(), 1e-8)

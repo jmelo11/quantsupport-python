@@ -8,6 +8,24 @@ from test_loans import build_loan_contract, build_pricing_context, evaluate_loan
 
 
 class NativeCouponTests(unittest.TestCase):
+    def test_implied_rate_recovers_both_sides_of_the_compounding_threshold(self):
+        start = qs.Date(2026, 2, 24)
+        for convention in ["Simple", "Continuous", "Compounded",
+                           "SimpleThenCompounded", "CompoundedThenSimple"]:
+            rate = qs.InterestRate(-0.02, "Actual365", convention, "Semiannual")
+            for end in (start + "3M", start + "2Y"):
+                with self.subTest(convention=convention, end=end):
+                    factor = rate.compound_factor(start, end)
+                    implied = qs.InterestRate.implied_rate(
+                        factor, start, end, rate.day_counter, rate.compounding, rate.frequency
+                    )
+                    self.assertAlmostEqual(implied.rate, rate.rate, places=13)
+                    self.assertAlmostEqual(implied.discount_factor(start, end), 1 / factor)
+        self.assertEqual(qs.InterestRate.implied_rate(1.0, start, start).rate, 0.0)
+        for factor, end in [(0.0, start + "1Y"), (1.01, start), (1.01, start - "1D")]:
+            with self.subTest(factor=factor, end=end), self.assertRaises(qs.QuantSupportError):
+                qs.InterestRate.implied_rate(factor, start, end)
+
     def test_dated_native_coupon_amounts_and_spread_order(self):
         start = qs.Date(year=2026, month=2, day=24)
         end = start + qs.Period(length=1, units=qs.TimeUnit.Months)

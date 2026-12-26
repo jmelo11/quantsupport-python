@@ -174,8 +174,8 @@ class CreditCurveConfigurationTests(unittest.TestCase):
                 self.make_context() as context,
                 qs.Scenario(
                     shocks=[
-                        qs.Shock(
-                            target=self.cds_quotes[-1],
+                        qs.Shock.exact(
+                            identifier=self.cds_quotes[-1],
                             value=shock,
                             shock_type=qs.ScenarioType.Absolute,
                         )
@@ -197,7 +197,7 @@ class CreditCurveConfigurationTests(unittest.TestCase):
             with self.make_context(specification=specification) as context:
                 context.initialize()
 
-    def test_xva_credit_curve_reports_cds_quote_sensitivity(self):
+    def test_xva_separates_survival_derivatives_from_cds_cs01(self):
         swap = qs.Swap(
             "CLIENT-A-SWAP",
             self.reference_date,
@@ -225,50 +225,38 @@ class CreditCurveConfigurationTests(unittest.TestCase):
             }
         )
 
-        def run(scenarios=None):
-            with self.make_context() as context, qs.Scenario(shocks=scenarios or []):
-                result = context.run_xva(config, [netting_set])
-                values = result.xva_values
-                cva = float(
-                    values.loc[
-                        (values["netting_set"] == "CLIENT-A")
-                        & (values["measure"] == "CVA"),
-                        "value",
-                    ].iloc[0]
-                )
-                risks = result.sensitivities.set_index("parameter")["value"]
-                return cva, risks
+        def cva(result):
+            values = result.xva_values.set_index(["netting_set", "measure"])
+            return float(values.loc[("CLIENT-A", "CVA"), "value"])
 
-        cva, risks = run()
-        self.assertTrue(math.isfinite(cva))
-        self.assertGreater(abs(cva), 1.0)
-        labels = [f"CLIENT-A.CVA.{identifier}" for identifier in self.cds_quotes]
-        self.assertTrue(all(label in risks.index for label in labels))
-        self.assertNotIn("CLIENT-A.CVA.credit_spread", risks.index)
-        sensitivity = float(risks[labels[-1]])
-        self.assertTrue(math.isfinite(sensitivity))
-        self.assertGreater(abs(sensitivity), 1.0)
-        bump = 1e-5
-        up, _ = run(
-            [
-                qs.Shock(
-                    target=self.cds_quotes[-1],
-                    value=bump,
-                    shock_type=qs.ScenarioType.Absolute,
-                )
-            ]
-        )
-        down, _ = run(
-            [
-                qs.Shock(
-                    target=self.cds_quotes[-1],
-                    value=-bump,
-                    shock_type=qs.ScenarioType.Absolute,
-                )
-            ]
-        )
-        self.assertTrue(math.isfinite(up) and math.isfinite(down))
-        self.assertGreater(abs(up - down), 0.01)
+        with self.make_context() as context:
+            base = context.run_xva(config, [netting_set])
+            projected = context.run_xva(config, [netting_set], include_cs01=True)
+            self.assertTrue(base.cs01.empty)
+            self.assertGreater(cva(base), 0.0)
+            self.assertAlmostEqual(cva(projected), cva(base))
+            parameters = projected.sensitivities.set_index("parameter")["value"]
+            survival = parameters.filter(regex=r"^CLIENT-A\.CVA\.survival_per_unit\.")
+            self.assertEqual(len(survival), len(self.cds_quotes))
+            self.assertGreater(survival.abs().sum(), 1.0)
+            self.assertNotIn("CLIENT-A.CVA.credit_spread", parameters.index)
+
+            risk = projected.cs01.set_index("quote")
+            self.assertCountEqual(risk.index, self.cds_quotes)
+            self.assertEqual(set(risk.netting_set), {"CLIENT-A"})
+            self.assertEqual(set(risk.currency), {"USD"})
+            pillar = self.cds_quotes[-1]
+            bump = 1e-5
+            values = []
+            for shift in (bump, -bump):
+                shock = qs.Shock.exact(pillar, shift, qs.ScenarioType.Absolute)
+                with qs.Scenario([shock]):
+                    values.append(cva(context.run_xva(config, [netting_set])))
+            per_bp = (values[0] - values[1]) / (2 * bump) * 1e-4
+            self.assertGreater(abs(per_bp), 0.01)
+            self.assertAlmostEqual(
+                risk.loc[pillar, "amount_per_bp"], per_bp, delta=abs(per_bp) * 1e-4
+            )
 
 
 if __name__ == "__main__":

@@ -1226,37 +1226,47 @@ impl PricingContext {
         )
     }
 
-    /// Runs the XVA engine.
+    /// Simulate exposures, CVA and FVA for the selected netting sets.
     ///
     /// - `config`: an [`XvaConfig`] (models, paths, seed, frequency).
     /// - `netting_sets`: list of [`NettingSet`], each carrying its client's
     ///   [`crate::xva::CsaTerms`] (collateral treatment + credit/funding).
+    /// - `include_cs01`: project CVA risk onto par CDS spreads in currency per bp.
     #[allow(clippy::needless_pass_by_value)]
+    #[pyo3(signature = (config, netting_sets, include_cs01 = false))]
     fn run_xva(
         &self,
         py: Python<'_>,
         config: XvaConfig,
         netting_sets: Vec<Py<NettingSet>>,
+        include_cs01: bool,
     ) -> PyResult<XvaResult> {
         self.require_initialized()?;
 
-        let mut sets = HashMap::new();
-        for ns in &netting_sets {
-            let ns = ns.borrow(py);
-            if sets.contains_key(ns.name()) {
+        let market = self.market_view()?;
+        let mut sets = HashMap::with_capacity(netting_sets.len());
+        for netting_set in &netting_sets {
+            let netting_set = netting_set.borrow(py);
+            if sets.contains_key(netting_set.name()) {
                 return Err(crate::common::errors::invalid_value(format!(
                     "duplicate netting set name '{}'",
-                    ns.name()
+                    netting_set.name()
                 )));
             }
-            sets.insert(ns.name().to_string(), ns.build(py, &self.market_view()?)?);
+            sets.insert(
+                netting_set.name().to_string(),
+                netting_set.build(py, &market)?,
+            );
         }
 
         let mut engine =
-            XvaEngine::with_market_provider(&self.inner, &self.market_view()?, config.inner)
-                .map_err(qs_err)?;
-        let result = engine.run(&mut sets).map_err(qs_err)?;
-        Ok(XvaResult::from_qs(&result))
+            XvaEngine::with_market_provider(&self.inner, &market, config.inner).map_err(qs_err)?;
+        let (result, cs01) = if include_cs01 {
+            engine.run_with_cs01(&mut sets).map_err(qs_err)?
+        } else {
+            (engine.run(&mut sets).map_err(qs_err)?, Vec::new())
+        };
+        Ok(XvaResult::from_qs(result, cs01))
     }
 }
 
@@ -1284,12 +1294,12 @@ impl PricingContext {
             let result = pricer
                 .evaluate(portfolio.native(), reqs, &market)
                 .map_err(qs_err)?;
-            return Py::new(py, EvaluationResults::from_qs(&result));
+            return Py::new(py, EvaluationResults::from_qs(&result)?);
         }
 
         let market = slf.market_view()?;
         let result = slf.evaluate_native_trade(py, trade, reqs, &market)?;
-        Py::new(py, EvaluationResults::from_qs(&result))
+        Py::new(py, EvaluationResults::from_qs(&result)?)
     }
 
     /// Keeps built-in trade results numeric until the Python API boundary.

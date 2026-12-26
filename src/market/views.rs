@@ -290,7 +290,7 @@ pub struct Simulation {
 #[pymethods]
 impl Simulation {
     /// Hull-White calibration records as a DataFrame, or `None` for an uncalibrated model.
-    /// Columns include market/model prices, sigma and the signed price error.
+    /// Distinguish the independent expiry fit from repricing with the full sigma schedule.
     fn calibration_diagnostics<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyAny>>> {
         let Some(quality) = self.element.calibration_quality() else {
             return Ok(None);
@@ -331,6 +331,17 @@ impl Simulation {
                 records
                     .iter()
                     .map(|r| r.model_price - r.market_price)
+                    .collect(),
+            ),
+            (
+                "schedule_price",
+                records.iter().map(|record| record.schedule_price).collect(),
+            ),
+            (
+                "schedule_residual",
+                records
+                    .iter()
+                    .map(|record| record.schedule_residual)
                     .collect(),
             ),
         ] {

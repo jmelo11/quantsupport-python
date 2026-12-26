@@ -78,15 +78,55 @@ class Shock:
     -----
     Immutable. Combine shocks in Scenario and enter it after a PricingContext.
     Overlapping selectors apply independently in order, without deduplication.
-    Repeated tenor/expiry tokens can cause a full quote identifier to match
-    additional quotes. Use one family selector for one family-wide move and verify
-    the selected inputs, rather than assuming one shock per full ID bumps once."""
+    Use ``Shock.exact`` to select a single quote even when tenor and expiry
+    tokens repeat in its identifier.
+    """
 
     def __new__(cls, target: str, value: float, shock_type: ScenarioType) -> Self: ...
     def __repr__(self) -> str: ...
+    @staticmethod
+    def exact(identifier: str, value: float, shock_type: ScenarioType) -> Shock:
+        """Shock one quote by its complete identifier, ignoring ASCII case.
+
+        Parameters
+        ----------
+        identifier : str
+            Nonempty quote identifier, including tenor and strike when applicable.
+        value : float
+            Finite additive change in quote units or fractional relative change.
+        shock_type : ScenarioType
+            Absolute adds the change. Relative multiplies by one plus the change.
+
+        Returns
+        -------
+        Shock
+            A shock that requires the complete identifier to match.
+        """
+        ...
+
+    def matches(self, identifier: str) -> bool:
+        """Check a quote identifier against the shock's selector.
+
+        Parameters
+        ----------
+        identifier : str
+            Full quote identifier.
+
+        Returns
+        -------
+        bool
+            Whether this shock would apply to the quote.
+        """
+        ...
+
+    @property
+    def is_exact(self) -> bool:
+        """Whether the selector requires full identifier equality, ignoring ASCII case."""
+        ...
+
     @property
     def target(self) -> str:
-        """Case-sensitive underscore-token selector, with no exact-only mode."""
+        """Original family selector or exact quote identifier."""
         ...
 
     @property
@@ -113,8 +153,8 @@ class Scenario:
     Notes
     -----
     Enter after a PricingContext. Nested scenarios compose shocks in entry order.
-    Overlapping shocks also compose without deduplication; fully qualified targets
-    are still token selectors and can select more than one quote.
+    Overlapping shocks compose in order. A token selector can select more than one quote.
+    Use ``Shock.exact`` for a single quote.
     The base context retains its market inputs and constructed objects. Requested
     curves and volatility markets have independent AD state. Leaving the scope,
     including through an exception, discards the temporary view. Reusable.
@@ -241,9 +281,9 @@ class CsaTerms:
         Ignored if funding_spread_curve or funding_index is supplied.
     credit_index : MarketIndex or str, optional
         Counterparty credit-curve index, default None. When present, CVA uses its
-        survival probabilities instead of credit_spread. The aggregator tracks
-        independent survival-pillar derivatives, not original CDS-spread risk;
-        the credit bootstrap Jacobian is not replayed along this path.
+        survival probabilities. The raw report shows survival risk, not original CDS-spread risk.
+        Request ``include_cs01=True`` in ``run_xva`` to
+        project survival derivatives onto the original CDS par spreads.
         A data-carrying index may be supplied as a typed MarketIndex or native tagged
         mapping, for example ``{"Credit": "CLIENT-A"}``, not its display string.
     funding_spread_curve : ZeroRateTermStructure or mapping, optional
@@ -429,7 +469,7 @@ class XvaResult:
 
     def __repr__(self) -> str: ...
     @property
-    def exposures(self) -> Any:
+    def exposures(self) -> list[ExposureProfile]:
         """Return copied per-netting-set exposure profiles.
 
         Returns
@@ -442,7 +482,7 @@ class XvaResult:
         ...
 
     @property
-    def xva_values(self) -> Any:
+    def xva_values(self) -> DataFrame:
         """Return XVA measures as a fresh pandas table.
 
         Returns
@@ -462,7 +502,7 @@ class XvaResult:
         ...
 
     @property
-    def sensitivities(self) -> DataFrame | None:
+    def sensitivities(self) -> DataFrame:
         """Return raw XVA derivatives as a fresh pandas table.
 
         Returns
@@ -471,18 +511,17 @@ class XvaResult:
             Columns ``parameter`` and ``value``, sorted lexicographically by parameter.
             Aggregator inputs are prefixed with the netting-set name, for example
             ``"clientA.CVA.credit_spread"``. Values are derivatives per unit parameter
-            change, not basis-point-scaled. The runtime returns an empty frame when no
-            sensitivities are present, not None, despite the retained optional annotation.
+            change. An empty table retains these columns.
 
         Notes
         -----
-        Curve-driven CVA aggregator inputs are independent survival-probability
-        pillars, even when their CVA-prefixed labels resemble CDS quote identifiers.
-        Curve-driven FVA inputs are independent derived funding-spread pillars.
-        Neither aggregator path replays the original curve-bootstrap Jacobian;
-        these rows are not original CDS/funding-quote sensitivities. Flat
-        credit_spread/funding_spread parameters retain their own decimal-rate units.
-        Direct deterministic CDS valuation follows a different differentiation graph.
+        For a credit curve, ``CVA.survival_per_unit`` identifies derivatives with
+        respect to independent survival-probability pillars. For a funding index,
+        ``FVA.derived_forward_spread_per_unit`` identifies derivatives with respect
+        to independent derived funding-spread pillars. These are derivatives of
+        the aggregator, not original CDS/funding-quote sensitivities.
+        Flat spreads use decimal annual rates.
+        The separate ``cs01`` table gives CDS quote risk per basis point.
         System/base discount factors supplied to adjustment aggregators are numerical
         snapshots held fixed in their weights. Calibrated sigma omits curve/strike
         recalibration terms; differentiable paths do not restore these dependencies.
@@ -492,6 +531,20 @@ class XvaResult:
         ------
         QuantSupportError
             If pandas is unavailable. Pandas construction errors propagate unchanged.
+        """
+        ...
+
+    @property
+    def cs01(self) -> DataFrame:
+        """Return the signed first-order CVA change for a one basis point CDS spread increase.
+
+        Returns
+        -------
+        pandas.DataFrame
+            One row per ``netting_set`` and CDS ``quote``, with reporting ``currency``
+            and ``amount_per_bp``. The table is empty unless ``include_cs01=True``
+            and a credit curve is configured. The calculation applies the credit
+            bootstrap Jacobian with exposure, discount factors, recovery and funding fixed.
         """
         ...
 

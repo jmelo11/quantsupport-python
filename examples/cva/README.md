@@ -28,13 +28,13 @@ CVA and FVA use post-margin pathwise exposures. ENE is signed nonpositive and
 Actual/365 intervals, so netting need not reduce its magnitude. The high-level
 example computes CVA/FVA, not DVA or PFE quantiles.
 
-Risk coordinates need care: credit curves are snapshotted as numerical
-survival pillars. Rows labelled `CVA.Cds_...` differentiate independent
-**survival probabilities**, not the original CDS spreads; the credit bootstrap
-Jacobian is not replayed. Funding-curve rows similarly differentiate derived
-spread pillars without replaying the source curve calibration. This example
-supplies dated funding spreads directly, in annual decimals. The notebook
-annotates its risk table so quote-like labels cannot imply validated CDS hedges.
+The `sensitivities` table reports derivatives per unit of each input.
+`CVA.survival_per_unit` rows measure risk to individual survival probabilities.
+The notebook passes `include_cs01=True` to `run_xva` and displays the resulting
+`cs01` table separately. Its `amount_per_bp` column gives the change in CVA in
+USD for a one basis point rise in the named CDS par spread. This projection
+uses the credit bootstrap Jacobian and holds exposure, recovery, funding and
+system discount factors fixed. The funding curve here uses decimal annual spreads.
 
 The notebook imports its local [market_data.py](market_data.py) directly.
 

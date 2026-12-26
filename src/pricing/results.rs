@@ -4,7 +4,9 @@
 //! DataFrames.
 
 use pyo3::prelude::*;
-use quantsupport::prelude::EvaluationResults as QsEvaluationResults;
+use quantsupport::prelude::{
+    CashflowRow as NativeCashflowRow, EvaluationResults as QsEvaluationResults, SensitivityMap,
+};
 use quantsupport::utils::tools::sort_sensitivities_by_tenor;
 use serde::Deserialize;
 
@@ -23,6 +25,23 @@ struct CashflowRow {
     caplet_strike: Option<f64>,
     floorlet_strike: Option<f64>,
     leg_index: usize,
+}
+
+impl From<NativeCashflowRow<'_>> for CashflowRow {
+    fn from(row: NativeCashflowRow<'_>) -> Self {
+        Self {
+            coupon_details: row.coupon_details.cloned(),
+            payment_date: row.payment_date.to_string(),
+            cashflow_type: row.kind.to_string(),
+            amount: row.amount,
+            fixing: row.fixing,
+            accrual_period: row.accrual_period,
+            currency: row.currency.to_string(),
+            caplet_strike: row.caplet_strike,
+            floorlet_strike: row.floorlet_strike,
+            leg_index: row.leg_index,
+        }
+    }
 }
 
 /// A cashflow supplied by a Python pricer, including optional contractual terms.
@@ -96,7 +115,7 @@ pub struct EvaluationResults {
 
 impl EvaluationResults {
     pub(crate) fn to_qs(&self) -> PyResult<QsEvaluationResults> {
-        use quantsupport::prelude::{CashflowsTable, Currency, Date, SensitivityMap};
+        use quantsupport::prelude::{CashflowsTable, Currency, Date};
         let mut result = QsEvaluationResults::new(self.evaluation_date, self.identifier.clone());
         if let Some(value) = self.price {
             result = result.with_price(value);
@@ -154,31 +173,12 @@ impl EvaluationResults {
         Ok(result)
     }
 
-    pub fn from_qs(res: &QsEvaluationResults) -> Self {
-        let sensitivities = res.sensitivities().map(|s| {
-            s.instrument_keys()
-                .iter()
-                .cloned()
-                .zip(s.exposure().iter().copied())
-                .collect()
-        });
-        let cashflows = res.cashflows().map(|t| {
-            (0..t.payment_dates().len())
-                .map(|i| CashflowRow {
-                    coupon_details: t.coupon_details()[i].clone(),
-                    payment_date: t.payment_dates()[i].to_string(),
-                    cashflow_type: t.cashflow_types()[i].to_string(),
-                    amount: t.amounts()[i],
-                    fixing: t.fixing()[i],
-                    accrual_period: t.accrual_periods()[i],
-                    currency: t.currencies()[i].to_string(),
-                    caplet_strike: t.caplet_strikes()[i],
-                    floorlet_strike: t.floorlet_strikes()[i],
-                    leg_index: t.leg_indices()[i],
-                })
-                .collect()
-        });
-        Self {
+    pub fn from_qs(res: &QsEvaluationResults) -> PyResult<Self> {
+        let sensitivities = res.sensitivities().map(sensitivity_pairs).transpose()?;
+        let cashflows = res
+            .cashflows()
+            .map(|table| table.rows().map(CashflowRow::from).collect());
+        Ok(Self {
             evaluation_date: res.evaluation_date(),
             identifier: res.identifier().to_string(),
             price: res.price(),
@@ -190,8 +190,26 @@ impl EvaluationResults {
             accrued_amount: res.accrued_amount(),
             sensitivities,
             cashflows,
-        }
+        })
     }
+}
+
+/// Check alignment before pairing risk factors with derivatives, preserving raw duplicates.
+fn sensitivity_pairs(risk: &SensitivityMap) -> PyResult<Vec<(String, f64)>> {
+    let labels = risk.instrument_keys();
+    let exposures = risk.exposure();
+    if labels.len() != exposures.len() {
+        return Err(crate::common::errors::invalid_value(format!(
+            "{} risk labels for {} exposures",
+            labels.len(),
+            exposures.len()
+        )));
+    }
+    Ok(labels
+        .iter()
+        .cloned()
+        .zip(exposures.iter().copied())
+        .collect())
 }
 
 #[pymethods]
@@ -321,11 +339,11 @@ impl EvaluationResults {
             return Ok(None);
         };
         let mut map = std::collections::BTreeMap::new();
-        for (k, v) in pairs {
-            *map.entry(k.clone()).or_insert(0.0) += v;
+        for (pillar, exposure) in pairs {
+            *map.entry(pillar.clone()).or_insert(0.0) += exposure;
         }
         let (pillars, values): (Vec<String>, Vec<f64>) = map.into_iter().unzip();
-        let risk = quantsupport::prelude::SensitivityMap::default()
+        let risk = SensitivityMap::default()
             .with_instrument_keys(&pillars)
             .with_exposure(&values);
         let risk = sort_sensitivities_by_tenor(&risk, self.evaluation_date);
@@ -596,5 +614,19 @@ impl EvaluationResults {
             self.sensitivities.is_some(),
             self.cashflows.is_some(),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn incomplete_native_risk_rows_are_rejected_before_conversion() {
+        let missing_value = SensitivityMap::default().with_instrument_keys(&["SOFR".into()]);
+        let missing_label = SensitivityMap::default().with_exposure(&[1.0]);
+        for invalid in [missing_value, missing_label] {
+            assert!(sensitivity_pairs(&invalid).is_err());
+        }
     }
 }
