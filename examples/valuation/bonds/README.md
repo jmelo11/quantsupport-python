@@ -2,28 +2,19 @@
 
 | Notebook | Workflow |
 | --- | --- |
-| [fixed_rate_bond.ipynb](fixed_rate_bond.ipynb) | Clean-price/Z-spread round trip, yield, duration, cashflows and curve risk |
-| [stepped_coupon_bond.ipynb](stepped_coupon_bond.ipynb) | Amortization, issuer calls, calibrated tree/Fourier values, OAS and quote risk |
+| [Fixed-rate bond](fixed_rate_bond.ipynb) | Enter a clean price and request yield, duration, Z-spread, cash flows and quote sensitivities. |
+| [Callable stepped-coupon bond](stepped_coupon_bond.ipynb) | Define amortization, coupon bounds and issuer call windows, then value the position at a quoted OAS and display its market risk. |
 
-The local [market_data.py](market_data.py) reads the illustrative 2026-02-24
-USD/SOFR curves and Black caplet surface. [data/bond_tree.json](data/bond_tree.json)
-and [data/bond_fourier.json](data/bond_fourier.json) own the callable-bond model
-and grids. Contract terms remain in the notebooks.
+Both examples use the illustrative USD market of 24 February 2026.
+The local [market data loader](market_data.py) reads SOFR quotes and
+the Black caplet volatility surface. Contract terms appear in each notebook.
 
-The callable-bond teaching grids use 48 time steps per year and 256 Fourier
-points. The notebook actually revalues at 96 steps and 512 points and reports
-the observed changes; this is a diagnostic, not proof of convergence.
-Refine both grids and state width when adapting the example to a tolerance. Only the
-tree risk report requests sensitivities; Fourier comparisons and OAS inversion
-request value and OAS.
+The callable bond uses the [Hull–White tree configuration](data/bond_tree.json).
+The [backward Fourier configuration](data/bond_fourier.json) is also available
+through `load_pricers`.
 
-The straight-bond study reconstructs spread- and yield-discounted receipts and
-checks duration/spread risk with independent bumps. The callable study verifies
-its OAS inversion and compares the callable note with its matching noncallable
-underlying under the same model and spread.
-
-Follow the [shared setup](../../README.md#install-and-run), then run this product
-folder from the repository root:
+Follow the [shared setup](../../README.md#install-and-run) and run the notebooks
+from the repository root.
 
 ```bash
 python examples/run_notebooks.py valuation/bonds

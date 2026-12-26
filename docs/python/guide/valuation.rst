@@ -197,10 +197,9 @@ Anchors for this bond:
 - Without calls, use a Z-spread anchor.
 
 Yield to maturity and modified duration are not available for this product.
-The tree or Fourier grid and the model are numerical assumptions. Record their
-convergence and calibration checks with the valuation. The
-:doc:`callable-bond notebook <../studies/notebooks/callable-bond>` works
-through these choices.
+The :doc:`callable-bond notebook <../studies/notebooks/callable-bond>` defines
+the coupon steps, amortization and call windows. It uses a Hull–White tree
+to value the bond at a quoted OAS and display its market sensitivities.
 
 Loans: contractual principal and expected receipts
 ------------------------------------------------------
@@ -299,8 +298,9 @@ Set these options in the pricer configuration and value the loan with
 Loan trades are valued with ``LoanPricer``, also inside portfolios and
 scenarios. Discounting follows ``context.fixed_income_policy``. Without a loan
 configuration, the defaults are no refinancing benchmark and a fixed principal
-schedule during fair-rate solves. The :doc:`loan notebook <../studies/notebooks/loans>`
-compares these settings.
+schedule during fair-rate solves. The
+:doc:`loan notebook <../studies/notebooks/loans>` shows how to configure
+repayment terms, discounting and prepayment for a mortgage.
 
 Options, calibration, and simulation
 ------------------------------------

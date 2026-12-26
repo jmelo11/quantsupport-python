@@ -39,5 +39,6 @@ Requirements:
 - The package needs Python 3.9 or later.
 - The documentation build needs Python 3.11 or later. It does not need the
   compiled package.
-- The examples need the compiled package and pandas. Simulation notebooks list
-  any extra dependencies themselves.
+- The examples need the compiled package and pandas. For the notebooks,
+  install the plotting and Jupyter dependencies with
+  ``python -m pip install -r examples/requirements.txt`` from the repository root.

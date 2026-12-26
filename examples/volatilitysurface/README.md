@@ -1,22 +1,17 @@
 # Volatility surfaces
 
-The volatility study inspects a curve and Black surface, then isolates the
-rate and volatility drivers of swap and caplet value.
+Use [curves_and_volatility.ipynb](curves_and_volatility.ipynb) to inspect
+the SOFR curve, plot Black volatility smiles and revalue a receive-fixed
+swap and a caplet under two separate market moves.
 
-| Example | Financial question | Library concepts |
-| --- | --- | --- |
-| [curves_and_volatility.ipynb](curves_and_volatility.ipynb) | How do separate rate and volatility shocks affect a swap and a caplet? | Curve/surface configuration, forwards, smiles, Black-vol units, quote scenarios, full revaluation |
+The local [market_data.py](market_data.py) supplies the quote store and
+the curve and surface configurations. The notebook uses `Shock.exact` for
+individual rate quotes and one `Shock` for the whole family of caplet
+volatilities. The resulting table and chart show the USD profit or loss
+when rates rise by 10 bp or Black volatilities rise by one percentage point.
 
-The notebook imports its local [market_data.py](market_data.py) directly.
-
-The notebook checks the two-year volatility at a 4% strike by interpolating
-between the 3.5% and 4.5% quotes. Raising rate quotes by 10 bp leaves
-quoted volatility unchanged. Raising each Black volatility by one point
-increases the caplet value while leaving the five-year discount factor
-and swap PV unchanged.
-
-Follow the [shared setup](../README.md#install-and-run). Run this scope from the
-repository root with:
+Follow the [shared setup](../README.md#install-and-run) and run the following command
+from the repository root.
 
 ```bash
 python examples/run_notebooks.py volatilitysurface/curves_and_volatility.ipynb

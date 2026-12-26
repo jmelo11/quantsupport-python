@@ -1,29 +1,35 @@
-# Hull–White simulations
+# Hull–White short-rate simulations
 
-The simulation study calibrates a Gaussian short-rate model, generates paths
-and examines their distribution and sampling precision.
+[Simulate SOFR short rates](simulations.ipynb) shows how to generate
+risk-neutral paths, select individual observations and explore the
+distribution of rates. The example uses an illustrative SOFR curve and
+Black caplet volatility surface from 24 February 2026.
 
-| Example | Financial question | Library concepts |
-| --- | --- | --- |
-| [simulations.ipynb](simulations.ipynb) | How do I generate rate paths and obtain distributions and sampling statistics? | SimulationConfiguration, calibration, horizon/grid, seed/path count, Simulation.paths and dates |
+## Configure the simulation
 
-[data/simulation.json](data/simulation.json) contains the model assignment,
-calibration source, and path-generation settings explained in the notebook.
+[simulation.json](data/simulation.json) sets the mean reversion speed to
+0.05 per year and selects at-the-money caplets for calibration. It requests
+2,048 paths, seed 42 and monthly observations for five years. Adjust
+`n_paths`, `frequency` or `horizon` to explore a different observation grid
+or sample size.
 
-The study reports calibration diagnostics and distinguishes Black quote
-volatility from absolute model sigma. It checks repeated seeds and compares
-sample means and variances with analytical values on monthly and annual
-grids. The first annual step spans two changes in calibrated volatility.
-The generator uses exact Gaussian transitions with positive mean reversion.
-Exported numerical paths carry no sensitivities to the calibration quotes.
+## Read the results
 
-The notebook imports its local [market_data.py](market_data.py) directly.
+Use `context.simulation(qs.MarketIndex.SOFR)` inside a pricing context.
 
-Follow the [shared setup](../README.md#install-and-run). Run this scope from the
-repository root with:
+- `calibration_diagnostics()` reports the strike, Black volatility and
+  fitted absolute short-rate volatility for each caplet expiry.
+- `dates()` lists the observation dates.
+- `paths()` returns one row per path and one column per date. The notebook
+  plots twelve paths, the mean and percentiles at each date, and a
+  histogram of the final rates.
+
+Follow the [shared setup](../README.md#install-and-run) and run the
+notebook from the repository root.
 
 ```bash
 python examples/run_notebooks.py hullwhite/simulations.ipynb
 ```
 
-Next: [future portfolio exposure and XVA](../cva/README.md).
+Continue with [counterparty exposure](../cva/README.md) or
+[scripted payments](../scripting/README.md).

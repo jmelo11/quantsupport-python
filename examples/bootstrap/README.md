@@ -1,24 +1,19 @@
-# Bootstrap
+# Bootstrapping a discount curve
 
-This example constructs discount factors and forwards from deposit and
-OIS quotes, then checks deposit repricing and the forward-rate identity.
+Use [curves.ipynb](curves.ipynb) to construct a SOFR curve from deposit
+and overnight indexed swap quotes. The local [market_data.py](market_data.py)
+loads the illustrative quotes and curve configuration.
 
-| Example | Financial question | Library concepts |
-| --- | --- | --- |
-| [curves.ipynb](curves.ipynb) | How do deposit/OIS quotes become discount factors and forward rates? | QuoteStore, CurveConfiguration, MarketIndex, context lifecycle, nodes and pillars |
+Inside a `PricingContext`, use `nodes()` to inspect dated discount factors
+and `pillars()` to see the market inputs. The notebook then shows how to
+value a future payment, obtain a simple three-month forward and display
+continuously compounded zero rates for a range of maturities.
 
-The notebook imports its local [market_data.py](market_data.py) directly.
-
-The notebook reprices the one-day deposit and recovers a simple forward
-from two discount factors. The zero-rate table distinguishes continuously
-compounded zero rates from par OIS quotes. Discount factors decrease over
-intervals with positive forward rates and can rise when forwards are negative.
-
-Follow the [shared setup](../README.md#install-and-run), then open the notebook
-in a fresh kernel. Run this scope from the repository root with:
+Follow the [shared setup](../README.md#install-and-run) and run the following command
+from the repository root.
 
 ```bash
 python examples/run_notebooks.py bootstrap/curves.ipynb
 ```
 
-Next: [valuation](../valuation/README.md) or [volatility surfaces](../volatilitysurface/README.md).
+Next, explore [valuation](../valuation/README.md) or [volatility surfaces](../volatilitysurface/README.md).

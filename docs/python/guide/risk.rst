@@ -203,19 +203,17 @@ from the repository root with a package built from this checkout:
 Portfolio aggregation
 ---------------------
 
-Two notebooks cover portfolios:
+Three notebooks show how to build a portfolio and read its reports.
 
-- :doc:`How a portfolio works <../studies/notebooks/portfolio>` covers which
-  trades a portfolio holds, position sizes, which requests it supports, and
-  currency conversion. It checks the portfolio's PV, sensitivities, and
-  payments against the individual trades, and checks rate risk by full
-  revaluation.
-- The :doc:`portfolio aggregation notebook <../studies/notebooks/portfolio-aggregation>`
-  values a six-position deposit and swap book with
-  ``context.evaluate(qs.Portfolio("PORTFOLIO", trades), requests)``, which
-  returns a standard ``EvaluationResults``. It checks the PV, every
-  sensitivity, and the totals per payment date against individual valuations.
-  It can also export five tables as CSV files.
+- :doc:`How a portfolio works <../studies/notebooks/portfolio>` introduces
+  position sizes, trade direction and supported requests. It adds a EUR
+  deposit to a USD portfolio to show how the reporting currency works.
+- :doc:`Portfolio aggregation <../studies/notebooks/portfolio-aggregation>`
+  groups payments for six deposit and swap positions. It shows how to
+  interpret weighted coupons and export the reports as CSV files.
+- :doc:`Portfolio risk <../studies/notebooks/portfolio-risk>` shows the rate
+  and volatility exposure of a swap, a bond and a caplet. It revalues the
+  portfolio under separate market shocks to report scenario P&L.
 
 A ``Portfolio`` is an ordered list of trades. The context values it with
 ``PortfolioPricer``, which supports Value, Sensitivities, and Cashflows and
@@ -377,10 +375,10 @@ Check a proposed hedge with a full market revaluation to capture these dependenc
 
 Thresholds, minimum transfer amount, recovery, credit and funding indices, and
 the model, path, and date grid are all economic or numerical assumptions.
-Netting-set names must be unique within one run. Fixed seeds make comparisons
-reproducible. Vary the path count and seed to check whether a change for a
-client is larger than the sampling noise. The
-:doc:`XVA notebook <../studies/notebooks/xva>` works through such a comparison.
+Netting-set names must be unique within one run. The
+:doc:`XVA notebook <../studies/notebooks/xva>` shows how to set up a client
+agreement and read the exposure profiles and adjustment reports. The path
+count and seed control the simulation size and reproducibility.
 
 Extending valuation in Python
 -----------------------------

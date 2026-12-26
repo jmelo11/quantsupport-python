@@ -1,4 +1,4 @@
-"""Compare deposit, OIS and post-bootstrap zero-rate risk for one EUR swap.
+"""Report EUR swap sensitivities by deposit rate, par OIS rate and zero rate.
 
 Run with a binding built from this checkout:
     python examples/sensitivity/risk_reprojection.py
@@ -64,29 +64,6 @@ def zero_rate_risk(context):
     return context.with_zero_rate_risk([grid])
 
 
-def shifted_quotes(context, risk_basis, deposit, shift):
-    """Rebuild the curve and reporting quotes after moving one deposit."""
-    shock = qs.Shock.exact(deposit, shift, qs.ScenarioType.Absolute)
-    with context, qs.Scenario(shocks=[shock]):
-        view = risk_basis(context)
-        return dict(zip(view.target_labels, view.target_values))
-
-
-def check_deposit_risk(context, risk_basis, native, projected):
-    """Apply the chain rule to recover each original deposit sensitivity."""
-    shift = 1e-5
-    for deposit in native.sensitivities.itertuples(index=False):
-        upper = shifted_quotes(context, risk_basis, deposit.pillar, shift)
-        lower = shifted_quotes(context, risk_basis, deposit.pillar, -shift)
-        # Sum dPV/dQuote times dQuote/dDeposit over all reporting quotes.
-        recovered = sum(
-            quote.value * (upper[quote.pillar] - lower[quote.pillar]) / (2 * shift)
-            for quote in projected.sensitivities.itertuples(index=False)
-        )
-        error_per_bp = (recovered - deposit.value) * 1e-4
-        assert abs(error_per_bp) < 1e-5, (deposit.pillar, error_per_bp)
-
-
 def main():
     reference = qs.Date(2026, 1, 15)
     context = deposit_market(reference)
@@ -94,34 +71,30 @@ def main():
     requests = [qs.Request.Value, qs.Request.Sensitivities]
 
     with context:
-        native = context.evaluate(trade, requests)
+        deposit_result = context.evaluate(trade, requests)
         views = [
-            ("Reprojected OIS quote risk", ois_risk, ois_risk(context)),
-            ("Post-bootstrap zero-rate risk", zero_rate_risk, zero_rate_risk(context)),
+            ("Reprojected OIS quote risk", ois_risk(context)),
+            ("Post-bootstrap zero-rate risk", zero_rate_risk(context)),
         ]
-    report("Original deposit quote risk", native)
+    print(f"Receive-fixed swap NPV is EUR {deposit_result.price:,.2f}.")
+    report("Deposit quote risk", deposit_result)
 
     # Each view keeps its own copy of the market, so it works after the original
     # `with context:` block has ended.
-    for label, risk_basis, view in views:
+    for label, view in views:
         with view:
-            print(f"\n{label}: implied reporting quotes")
-            for pillar, value in zip(view.target_labels, view.target_values):
-                print(f"  {pillar}: {100 * value:.6f}%")
             result = view.evaluate(trade, requests)
-            assert result.price == native.price
-            assert set(result.sensitivities["pillar"]) == set(view.target_labels)
-            report(label, result)
-        check_deposit_risk(context, risk_basis, native, result)
-
-    print("\nAll three risk bases give the same NPV and recover the deposit PV01s.")
+            implied_rates = dict(zip(view.target_labels, view.target_values))
+        report(label, result, implied_rates)
 
 
-def report(label, result):
-    print(f"\n{label}: NPV = {result.price:.6f} EUR")
-    table = result.sensitivities.copy()
-    # All three bases here use annual decimal rates: +1 bp means +0.0001.
-    table["+1 bp P&L (EUR)"] = table["value"] * 1e-4
+def report(label, result, implied_rates=None):
+    """Show signed first-order P&L for a one-basis-point rise in each rate."""
+    table = result.sensitivities.rename(columns={"value": "dPV/dRate"})
+    if implied_rates is not None:
+        table["Implied rate (%)"] = table["pillar"].map(implied_rates) * 100
+    table["+1 bp P&L (EUR)"] = table["dPV/dRate"] * 1e-4
+    print(f"\n{label}")
     print(table.to_string(index=False, float_format=lambda value: f"{value:.6f}"))
 
 

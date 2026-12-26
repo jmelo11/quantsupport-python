@@ -1,23 +1,24 @@
 Example notebooks
 =================
 
-These notebooks build curves and calculate values and risk with the Python
-package. Each one starts from a financial problem, states its assumptions, and
-explains the results. The :doc:`Python guide <../guide/index>` explains the
-conventions they share. Use the :doc:`reference <../../autoapi/quantsupport/index>`
-to look up a class or method.
+These fifteen notebooks show how to use the Python API for pricing, risk
+and simulation. A good starting point is the
+:doc:`receive-fixed swap <notebooks/first-swap>`. It introduces the market
+inputs, the contract and trade, and the requests that produce each report.
+Use the :doc:`Python guide <../guide/index>` for shared conventions and the
+:doc:`API reference <../../autoapi/quantsupport/index>` to look up a method.
 
-Each page shows the code, tables, and figures saved in the notebook. The
-documentation build does not run the notebooks. To reproduce the results, use
-the notebook's input files and a package built from the same checkout. Each
-notebook states its numerical settings, such as grids, random seeds, and
-comparison tolerances.
+Each page displays the code, tables and figures saved in the notebook.
+The documentation build reads those outputs directly. To try different
+inputs, open the notebook with its companion files and run the cells in
+order.
 
 Curve construction
 ------------------
 
-Build a discount curve from market quotes, then inspect its forward rates,
-zero rates, and repricing checks.
+Build a SOFR curve from deposit and overnight indexed swap quotes. Inspect
+the fitted discount factors, value a future payment and request forward
+and continuous zero rates.
 
 .. toctree::
    :maxdepth: 1
@@ -25,11 +26,11 @@ zero rates, and repricing checks.
    notebooks/curves
 
 Swaps and collateral currencies
------------------------------------
+-------------------------------
 
-These notebooks start with a receive-fixed swap, then solve for the par
-rate. The last one covers cashflows, FX quote direction, and currency
-conversion that depends on the collateral currency.
+Value a receive-fixed swap and request par coupons across maturities.
+For a CLP swap under USD collateral, use the FX store and collateral
+policy to report PV in USD while keeping the payments in CLP.
 
 .. toctree::
    :maxdepth: 1
@@ -39,11 +40,12 @@ conversion that depends on the collateral currency.
    notebooks/currency-conversion
 
 Fixed income and loans
---------------------------
+----------------------
 
-These notebooks cover bond price and spread anchors, bonds with issuer calls,
-and loans with amortization and borrower prepayment. Each product has its own
-price and cashflow conventions.
+Enter a bond's clean price to obtain its yield, duration and Z-spread.
+For a callable bond, set the coupon steps, principal schedule and call
+windows and value it at a quoted option-adjusted spread. The loan example
+covers amortization, interest resets, prepayment, funding and credit.
 
 .. toctree::
    :maxdepth: 1
@@ -53,10 +55,11 @@ price and cashflow conventions.
    notebooks/loans
 
 Rate options and volatility
--------------------------------
+---------------------------
 
-Check the option inputs before you read a price. A rate strike, a quoted
-Black volatility, and a calibrated short-rate sigma are different quantities.
+Read a forward rate and a Black volatility, then price a single caplet
+and a quarterly cap. Plot volatility smiles and revalue a swap and a
+caplet under separate interest-rate and volatility scenarios.
 
 .. toctree::
    :maxdepth: 1
@@ -67,9 +70,8 @@ Black volatility, and a calibrated short-rate sigma are different quantities.
 Short-rate simulation
 ---------------------
 
-This notebook covers model calibration, stored paths, random seeds, and
-sampling error. Stored simulation paths do not carry calibration or volatility
-sensitivities.
+Configure a Hull–White simulation, choose a path count and random seed,
+and inspect the distribution of short rates at future dates.
 
 .. toctree::
    :maxdepth: 1
@@ -79,10 +81,10 @@ sensitivities.
 Portfolio risk
 --------------
 
-Start with how a portfolio is built: its trades, position sizes, requests,
-and combined result tables. The next notebooks cover weighted coupons, fixing
-indices, and separate interest and capital payments. The last one checks
-sensitivities against full revaluation.
+Build positions and request portfolio results. Read weighted coupons,
+distinguish fixing indices and report principal and interest by payment
+date. The final notebook shows how to report each trade's risk contribution
+and estimate portfolio P&L under rate and volatility scenarios.
 
 .. toctree::
    :maxdepth: 1
@@ -92,11 +94,11 @@ sensitivities against full revaluation.
    notebooks/portfolio-risk
 
 Scripted payoffs
---------------------
+----------------
 
-This notebook values the same bond as a built-in product and as a script, and
-compares the results. Exact checks are kept separate from simulation
-estimates. A script's result variable can include a control-variate adjustment.
+Use dated events to observe rates and schedule payments for a caplet and
+an amortizing note. Read the script variables returned by the pricing
+context.
 
 .. toctree::
    :maxdepth: 1
@@ -106,35 +108,36 @@ estimates. A script's result variable can include a control-variate adjustment.
 Exposure and XVA
 ----------------
 
-Compare netting and collateral assumptions, signed average exposures, and
-CVA and FVA. An exposure profile is the average exposure at each date. It is
-not a potential future exposure (PFE) quantile or an average over time.
+Group trades under a client agreement and set credit, funding and margin
+terms. Read exposure profiles, credit and funding valuation adjustments
+and their sensitivities.
 
 .. toctree::
    :maxdepth: 1
 
    notebooks/xva
 
-Reproduction
-------------
+Running the notebooks
+---------------------
 
-Build the package, then install the example dependencies into the same
-environment. From the repository root, run:
+Follow the
+`installation instructions <https://github.com/jmelo11/quantsupport-python/blob/main/examples/README.md#install-and-run>`_
+to build the package and install the notebook dependencies in the same
+environment. Run either command from the repository root.
 
 .. code-block:: console
 
    python examples/run_notebooks.py
    python examples/run_notebooks.py valuation/swaps --write
 
-- The runner starts a fresh kernel for each notebook. It uses the current
-  interpreter unless you select a kernel.
-- The first command checks the notebooks without changing them. ``--write``
-  saves the new outputs.
-- Before running any cells, the runner checks that the kernel uses the
-  expected interpreter and the freshly built package. It stops if the package
-  is out of date.
-- Each saved notebook records the Python and package versions, and whether the
-  kernel matched the runner, in its ``execution_environment`` metadata. Check
-  this metadata to see what produced the outputs.
-- Each notebook page links to its source and to the folder with its input
-  files. A downloaded notebook needs those input files to run.
+The first command runs all notebooks in fresh kernels and leaves source
+files unchanged. The second saves new outputs for the swap notebooks.
+The runner uses the current Python interpreter unless you select a kernel.
+Saved notebooks record Python and package versions in their
+``execution_environment`` metadata. Each page links to the source notebook
+and its companion files.
+
+For pricing identities, market conventions and sensitivity calculations,
+see the `Python test suite <https://github.com/jmelo11/quantsupport-python/tree/main/tests>`_.
+The `runner tests <https://github.com/jmelo11/quantsupport-python/blob/main/examples/test_run_notebooks.py>`_
+cover kernel selection and notebook execution.
