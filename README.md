@@ -213,8 +213,6 @@ indices, a check against individual positions, and optional CSV exports.
   and schedule parameters accept only the documented enum values.
 - `qs.Shock` selects quote families. Use `qs.Shock.exact` for one complete
   identifier. Quote identifiers must be unique ignoring ASCII case.
-- Colombian peso overnight instruments use `qs.MarketIndex.IBR` and the
-  `qs.Calendar.Colombia` (BVC) business-day calendar.
 - For an equity index, use `qs.MarketIndex.equity("SPX")` or
   `{"Equity": "SPX"}`, not `"EQ:SPX"`.
 - To load JSON, read the file with Python's `json` module and pass the data to
