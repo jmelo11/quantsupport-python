@@ -114,6 +114,39 @@ class TradeInstrumentTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "active PricingContext"):
             trade.evaluate()
 
+    def test_equal_payments_amortize_the_balance_with_a_short_first_coupon(self):
+        context = self.make_context()
+        reference = context.quotes.reference_date
+        principal = 1_000_000.0
+        bond = qs.FixedRateBond(
+            "AMORTIZING",
+            reference,
+            reference + "2Y",
+            principal,
+            0.08,
+            "USD",
+            day_counter="Actual365",
+            compounding="Compounded",
+            payment_frequency="Quarterly",
+            payment_structure="EqualPayments",
+            first_coupon_date=reference + "1M",
+        )
+        trade = qs.Trade(
+            bond, reference, pricing_anchor=qs.BondPricingAnchor.z_spread(0.0)
+        )
+        with context:
+            payments = context.evaluate(trade, ["Cashflows"]).cashflow_summary
+        self.assertAlmostEqual(payments.capital.sum(), principal)
+        self.assertAlmostEqual(payments.total.max(), payments.total.min())
+        balance = principal
+        start = reference
+        for row in payments.itertuples():
+            accrual = qs.DayCounter.Actual365.year_fraction(start, row.payment_date)
+            self.assertAlmostEqual(row.interest, balance * 0.08 * accrual)
+            balance -= row.capital
+            start = row.payment_date
+        self.assertAlmostEqual(balance, 0.0)
+
     def test_deposits_and_portfolios_use_standard_results(self):
         instrument = qs.FixedRateDeposit(
             "DEPOSIT", "2026-02-24", "2027-02-24", 100_000, 0.04, "USD", "SOFR"

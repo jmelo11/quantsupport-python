@@ -1521,7 +1521,8 @@ class FixedRateBond(Instrument):
     payment_structure : PaymentStructure or str, optional
         Principal schedule: Bullet, EqualPayments, EqualRedemptions, Zero, or
         Other enum/name. Default None uses Bullet; native construction checks
-        whether the requested schedule is supported.
+        whether the requested schedule is supported. EqualPayments uses simple
+        coupon interest on the outstanding balance and the actual schedule.
     calendar : Calendar or str, optional
         Schedule holiday calendar or serialized name. Default None leaves the
         native schedule builder's calendar unchanged.
@@ -4413,7 +4414,8 @@ class MakeFixedRateBond(MakeInstrument[FixedRateBond]):
         payment_structure : PaymentStructure | str | None
             Principal schedule: Bullet, EqualPayments, EqualRedemptions, Zero, or
             Other enum/name. Default None uses Bullet; native construction checks
-            whether the requested schedule is supported.
+            whether the requested schedule is supported. EqualPayments uses simple
+            coupon interest on the outstanding balance and the actual schedule.
         calendar : Calendar | str | None
             Schedule holiday calendar or serialized name. Default None leaves the
             native schedule builder's calendar unchanged.
@@ -4881,7 +4883,7 @@ class MakeFxForward(MakeInstrument[FxForward]):
         forward_points : Any | None
             Agreed forward-minus-spot price difference in the pair's quoted price
             units. Points alone cannot determine a position value. Supply the
-        outright forward_price using the original dealing spot.
+            outright forward_price using the original dealing spot.
         day_counter : DayCounter | str | None
             Forward time basis. Default None resolves to Actual360 in the native builder.
         fixing_date : _DateLike | None
@@ -4890,7 +4892,7 @@ class MakeFxForward(MakeInstrument[FxForward]):
         settlement_currency : _CurrencyLike | None
             NDF cash settlement currency enum or alphabetic code. Default None;
             supply both NDF fields or omit both for a deliverable forward.
-        The settlement currency must be one of the two currencies in the pair.
+            The settlement currency must be one of the two currencies in the pair.
         delivery_tenor : _PeriodLike | None
             Delivery offset from the context evaluation date. Omitted or None leaves this input unset.
         """

@@ -1210,7 +1210,8 @@ class PricingContext:
         QuantSupportError
             If the context is uninitialized, netting-set names are duplicated, claim
             conversion fails, model or market dependencies are missing, or engine
-            construction or execution fails.
+            construction or execution fails. Rate curves require direct discount
+            factors or a calibration Jacobian mapping quotes to discount factors.
         """
         ...
 

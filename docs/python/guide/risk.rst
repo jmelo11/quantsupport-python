@@ -285,13 +285,29 @@ averages over time. Each value is in the engine's base currency at its future
 simulation date, before variation margin. The profiles are not discounted and
 are not adjustment PVs.
 
-The example below puts the swap in a netting set and runs an XVA calculation
-with variation margin. It uses only eight paths so that it runs quickly. For a
-real study, increase the path count and compare different seeds.
+The example puts the swap from :doc:`first-valuation` in a netting set with
+variation margin. XVA requires direct discount-factor inputs or the calibration
+Jacobian that maps market quotes to discount factors. The example samples the
+flat curve at two maturities, so rate risk is now per unit discount factor.
+The eight paths keep the example small. Increase the path count and compare
+different seeds before using these results in a risk report.
 
 .. code-block:: python
    :name: guide-python-xva
 
+   with context:
+       curve = context.curve("SOFR")
+       nodes = [
+           {"identifier": f"DiscountFactor_USD_SOFR_{tenor}",
+            "mid": curve.discount_factor(reference + tenor)}
+           for tenor in ("1Y", "10Y")
+       ]
+   xva_quotes = qs.QuoteStore.from_dict({
+       "reference_date": str(reference), "quotes": nodes,
+   })
+   xva_curve = qs.CurveConfiguration(
+       "SOFR", xva_quotes.identifiers(), "Actual360", "LogLinear",
+   )
    xva_configuration = qs.XvaConfig.from_dict({
        "model_configs": [{
            "market_index": "SOFR", "lambda": 0.05,
@@ -306,8 +322,8 @@ real study, increase the path count and compare different seeds.
        own_threshold=1000, minimum_transfer_amount=500,
    )
    agreement = qs.NettingSet("CLIENT-A", [trade], terms)
-   with context:
-       adjustments = context.run_xva(xva_configuration, [agreement])
+   with qs.PricingContext(xva_quotes, [xva_curve], csa_policy=policy) as xva_context:
+       adjustments = xva_context.run_xva(xva_configuration, [agreement])
    print(adjustments.xva_values)
    profile = adjustments.exposures[0].to_dataframe()
    assert (profile["ee"] - profile["epe"] - profile["ene"]).abs().max() < 1e-8
