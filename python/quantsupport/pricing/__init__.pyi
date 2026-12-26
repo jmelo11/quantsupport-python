@@ -580,8 +580,8 @@ class BondPricingAnchor:
 class PricingContext:
     """Market inputs and policies used to value trades.
 
-    Assign public properties to change inputs: curves, curve_configurations,
-    credit_curve_configurations, fixings, quotes, fx, quote_level, csa_policy,
+    Set the market inputs through curves, credit_curve_configurations,
+    fixings, quotes, fx, quote_level, csa_policy,
     fixed_income_policy, volatility_surface_configurations,
     volatility_cube_configurations, simulation_configurations, and
     pricer_configurations. Set anchor_fixings to select the historical fixing policy.
@@ -763,7 +763,10 @@ class PricingContext:
 
     @property
     def curves(self) -> list[CurveConfiguration]:
-        """Curve construction inputs. Assign a new collection to rebuild the market."""
+        """Return copies of the curve definitions used to construct the market.
+
+        Assign the updated list to this property to rebuild market data.
+        """
         ...
 
     @curves.setter
@@ -773,7 +776,7 @@ class PricingContext:
         Parameters
         ----------
         value : Sequence[CurveConfiguration]
-            New curve definitions; equivalent to assigning curve_configurations.
+            New bootstrap, explicit-rate, or composite curve definitions.
         """
         ...
 
@@ -1219,26 +1222,6 @@ class PricingContext:
             conversion fails, model or market dependencies are missing, or engine
             construction or execution fails. Rate curves require direct discount
             factors or a calibration Jacobian mapping quotes to discount factors.
-        """
-        ...
-
-    @property
-    def curve_configurations(self) -> list[CurveConfiguration]:
-        """Copied curve inputs, including bootstrap, explicit-rate, and composite definitions.
-
-        Assign a new sequence to replace the inputs and invalidate constructed market
-        data. Mutating the returned list does not update this context. Alias: curves.
-        """
-        ...
-
-    @curve_configurations.setter
-    def curve_configurations(self, value: Sequence[CurveConfiguration]) -> None:
-        """Replace curve inputs and invalidate constructed market data.
-
-        Parameters
-        ----------
-        value : Sequence[CurveConfiguration]
-            New bootstrap, explicit-rate, or composite curve definitions.
         """
         ...
 
@@ -1954,7 +1937,7 @@ class EvaluationResults:
         the constructor stores the supplied scalar without computing a value.
     yield_to_maturity : float, optional
         Yield in decimal annual rate units under the pricer's convention. Defaults
-        to None. The ytm property aliases this field.
+        to None.
     modified_duration : float, optional
         Modified duration under the pricer's yield/time convention. Defaults to None.
     z_spread : float, optional
@@ -2035,11 +2018,6 @@ class EvaluationResults:
     @property
     def fair_rate(self) -> float | None:
         """Fair rate for the target selected by Request.FairRate(index)."""
-        ...
-
-    @property
-    def ytm(self) -> Any:
-        """Alias for `yield_to_maturity`."""
         ...
 
     @property

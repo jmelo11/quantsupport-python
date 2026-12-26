@@ -40,10 +40,8 @@ impl CapFloorPy {
             .with_start_date(self.start_date)
             .with_maturity_date(self.maturity_date)
             .with_strike(self.strike)
-            .with_notional(position.notional().unwrap_or(self.notional))
             .with_market_index(self.market_index.clone())
             .with_currency(self.currency)
-            .with_side(position.side())
             .with_cap_floor_type(self.cap_floor_type)
             .with_frequency(self.frequency);
         if let Some(day_counter) = self.day_counter {

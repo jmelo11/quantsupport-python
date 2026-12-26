@@ -387,12 +387,6 @@ impl EvaluationResults {
         self.yield_to_maturity
     }
 
-    /// Alias for `yield_to_maturity`.
-    #[getter]
-    fn ytm(&self) -> Option<f64> {
-        self.yield_to_maturity
-    }
-
     /// Modified duration, if requested and supported by the pricer.
     #[getter]
     fn modified_duration(&self) -> Option<f64> {

@@ -80,7 +80,9 @@ impl CallScheduleEntry {
     /// Inclusive first exercise date.
     #[getter]
     fn start_date(&self) -> crate::time::Date {
-        self.date()
+        crate::time::Date {
+            inner: self.inner.date(),
+        }
     }
 
     /// Inclusive final exercise date.
@@ -94,14 +96,6 @@ impl CallScheduleEntry {
     /// Whether a date is inside the inclusive exercise window.
     fn contains(&self, date: &Bound<'_, PyAny>) -> PyResult<bool> {
         Ok(self.inner.contains(extract_date(date)?))
-    }
-
-    /// Issuer call date.
-    #[getter]
-    fn date(&self) -> crate::time::Date {
-        crate::time::Date {
-            inner: self.inner.date(),
-        }
     }
 
     /// Call strike per bond units, excluding same-day coupon and amortization.

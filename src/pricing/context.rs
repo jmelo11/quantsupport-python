@@ -49,8 +49,8 @@ use std::{borrow::Cow, collections::HashMap};
 
 /// Market inputs and policies used to value trades.
 ///
-/// Assign public properties to change inputs: curves, curve_configurations,
-/// credit_curve_configurations, fixings, quotes, fx, quote_level, csa_policy,
+/// Set the market inputs through curves, credit_curve_configurations,
+/// fixings, quotes, fx, quote_level, csa_policy,
 /// fixed_income_policy, volatility_surface_configurations,
 /// volatility_cube_configurations, simulation_configurations, and
 /// pricer_configurations. Set anchor_fixings to select the historical fixing policy.
@@ -525,9 +525,9 @@ impl PricingContext {
         .into()
     }
 
-    /// The original curve configurations (bootstrap inputs).
+    /// Curve construction inputs. Assign a new collection to rebuild the market.
     #[getter]
-    fn curve_configurations(&self) -> Vec<CurveConfiguration> {
+    fn curves(&self) -> Vec<CurveConfiguration> {
         self.inner
             .curve_configurations()
             .iter()
@@ -654,7 +654,7 @@ impl PricingContext {
     }
 
     #[setter]
-    fn set_curve_configurations(&mut self, value: Vec<CurveConfiguration>) -> PyResult<()> {
+    fn set_curves(&mut self, value: Vec<CurveConfiguration>) -> PyResult<()> {
         self.update_market_inputs(|context| {
             context.with_curve_configurations(
                 value
@@ -735,17 +735,6 @@ impl PricingContext {
                     .collect(),
             )
         })
-    }
-
-    /// Curve construction inputs. Assign a new collection to rebuild the market.
-    #[getter]
-    fn curves(&self) -> Vec<CurveConfiguration> {
-        self.curve_configurations()
-    }
-
-    #[setter]
-    fn set_curves(&mut self, value: Vec<CurveConfiguration>) -> PyResult<()> {
-        self.set_curve_configurations(value)
     }
 
     /// Resolves all configured discount curves in the active market view.
@@ -931,7 +920,7 @@ impl PricingContext {
     /// Returns the Python pricer selected for a trade, or `None` when built-in
     /// dispatch will be used.
     fn pricer_for(&self, py: Python<'_>, trade: &Bound<'_, PyAny>) -> PyResult<Option<Py<PyAny>>> {
-        self.python_pricers.pricer_for(py, trade)
+        self.python_pricers.resolve(py, trade)
     }
 
     fn __enter__(slf: Bound<'_, Self>) -> PyResult<Bound<'_, Self>> {

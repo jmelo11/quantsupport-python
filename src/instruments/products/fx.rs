@@ -34,8 +34,7 @@ impl FxForwardPy {
             .with_identifier(self.identifier.clone())
             .with_delivery_date(self.delivery_date)
             .with_base_currency(self.base_currency)
-            .with_quote_currency(self.quote_currency)
-            .with_side(position.side());
+            .with_quote_currency(self.quote_currency);
         if let Some(price) = self.forward_price {
             mk = mk.with_forward_price(price);
         }

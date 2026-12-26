@@ -539,15 +539,6 @@ impl PricerRegistry {
         Ok(None)
     }
 
-    /// Returns the registered pricer for a trade, if any.
-    pub fn pricer_for(
-        &self,
-        py: Python<'_>,
-        trade: &Bound<'_, PyAny>,
-    ) -> PyResult<Option<Py<PyAny>>> {
-        self.resolve(py, trade)
-    }
-
     /// Number of exact type registrations.
     pub const fn len(&self) -> usize {
         self.registrations.len()
@@ -612,7 +603,7 @@ impl Evaluator {
 
     /// Returns the pricer selected for a trade, or `None`.
     fn pricer_for(&self, py: Python<'_>, trade: &Bound<'_, PyAny>) -> PyResult<Option<Py<PyAny>>> {
-        self.registry.pricer_for(py, trade)
+        self.registry.resolve(py, trade)
     }
 
     /// Evaluates a registered trade against a market-data provider.

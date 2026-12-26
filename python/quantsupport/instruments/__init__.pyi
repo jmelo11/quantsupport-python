@@ -2584,11 +2584,6 @@ class CallScheduleEntry:
         ...
 
     @property
-    def date(self) -> Date:
-        """Issuer call date."""
-        ...
-
-    @property
     def strike(self) -> float:
         """Call strike per bond units, excluding same-day coupon and amortization."""
         ...
@@ -3920,11 +3915,6 @@ class ScriptedProduct:
     @property
     def name(self) -> str:
         """Product name."""
-        ...
-
-    @property
-    def identifier(self) -> str:
-        """Product identifier (an alias for name)."""
         ...
 
     def keys(self) -> list[str]:

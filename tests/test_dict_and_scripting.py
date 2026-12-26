@@ -769,14 +769,14 @@ class DictAndScriptTests(unittest.TestCase):
             self.assertTrue(call.contains(date))
         self.assertFalse(call.contains("2027-12-31"))
         self.assertFalse(call.contains("2028-07-01"))
-        self.assertEqual(str(call.start_date), str(call.date))
+        self.assertEqual(str(call.start_date), "2028-01-01")
         self.assertEqual(str(call.end_date), "2028-06-30")
         self.assertEqual(
             qs.CallScheduleEntry.window("2028-01-01", "2028-06-30", 99).to_dict(),
             call.to_dict(),
         )
         discrete = qs.CallScheduleEntry("2028-01-01", 100)
-        self.assertEqual(str(discrete.date), str(discrete.end_date))
+        self.assertEqual(str(discrete.start_date), str(discrete.end_date))
         self.assertTrue(discrete.contains("2028-01-01"))
         self.assertFalse(discrete.contains("2028-01-02"))
 
@@ -913,7 +913,7 @@ class DictAndScriptTests(unittest.TestCase):
         inputs = self.make_context()
         with qs.PricingContext(
             quotes=inputs.quotes,
-            curves=inputs.curve_configurations,
+            curves=inputs.curves,
             csa_policy=policy,
             fixed_income_policy=qs.FixedIncomeDiscountPolicy(
                 {"USD": "SOFR"}, prefer_instrument_index=False
@@ -994,6 +994,7 @@ class DictAndScriptTests(unittest.TestCase):
     def test_script_zero_volatility_matches_context_curve(self):
         spec = self.script_spec([self.rate_model()])
         product = qs.ScriptedProduct.from_dict(spec)
+        self.assertEqual(product.name, spec["name"])
         self.assertEqual(
             qs.ScriptedProduct.from_dict(product.to_dict()).to_dict(), product.to_dict()
         )

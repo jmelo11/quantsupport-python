@@ -409,8 +409,7 @@ impl RateFuturesPy {
             .with_market_index(self.market_index.clone())
             .with_start_date(self.start_date)
             .with_end_date(self.end_date)
-            .with_futures_price(self.futures_price)
-            .with_side(position.side());
+            .with_futures_price(self.futures_price);
         if let Some(size) = self.contract_size {
             mk = mk.with_contract_size(size);
         }
