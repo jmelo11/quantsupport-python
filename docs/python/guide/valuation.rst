@@ -393,7 +393,12 @@ A calibrated Hull–White simulation reports two fits in
 gives ``model_price`` and ``price_error``. Repricing with the full volatility
 schedule gives ``schedule_price`` and ``schedule_residual``. Each error is
 the corresponding price minus ``market_price``, per unit of notional.
-A small independent error can coexist with a larger schedule residual.
+The model uses one instrument per expiry. Each interval begins at the
+preceding expiry and supplies the incremental variance needed at its end.
+Calibration rejects nonpositive variance increments and absolute schedule
+residuals above 1e-8 per unit of notional. Review both errors before using
+the schedule. The closed-form Hull–White bond option formulas require
+simple interest for the underlying rate index.
 
 Simulated paths are stored as plain numbers. They do not keep the calibration
 inputs and carry no sensitivities to spot or volatility. This differs from

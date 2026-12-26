@@ -122,7 +122,7 @@ class DictAndScriptTests(unittest.TestCase):
                     == report["schedule_price"] - report["market_price"]
                 ).all()
             )
-            self.assertGreater(report["schedule_residual"].abs().max(), 1e-8)
+            self.assertLess(report["schedule_residual"].abs().max(), 1e-8)
         fixed = qs.SimulationConfiguration.from_dict(
             {
                 "market_index": "SOFR",

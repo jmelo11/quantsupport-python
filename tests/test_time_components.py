@@ -87,9 +87,15 @@ class TimeComponentTests(unittest.TestCase):
         reopened.removed_holidays.clear()
         self.assertEqual(len(reopened.removed_holidays), 2)
         self.assertTrue(reopened.is_weekend("2026-01-03"))
-        conflict = custom.with_removed_holiday("2026-01-05")
-        self.assertTrue(conflict.is_holiday("2026-01-05"))
-        self.assertIn(qs.Date(2026, 1, 5), conflict.removed_holidays)
+        monday = qs.Date(2026, 1, 5)
+        restored = custom.with_removed_holiday(monday)
+        self.assertTrue(restored.is_business_day(monday))
+        self.assertNotIn(monday, restored.added_holidays)
+        self.assertIn(monday, restored.removed_holidays)
+        self.assertTrue(custom.is_holiday(monday))
+        closed_again = restored.with_added_holiday(monday)
+        self.assertTrue(closed_again.is_holiday(monday))
+        self.assertNotIn(monday, closed_again.removed_holidays)
 
     def test_month_end_and_weekends(self):
         calendar = qs.Calendar.TARGET
@@ -358,7 +364,7 @@ class TimeComponentTests(unittest.TestCase):
                 method("Z9", "9989-12-31")
         self.assertEqual(qs.IMM.next_date("9998-12-31"), qs.Date(9999, 3, 17))
 
-    def test_calendar_list_and_count_stub_contracts(self):
+    def test_calendar_lists_and_counts_cover_the_same_closed_interval(self):
         calendar = qs.Calendar.TARGET.with_added_holiday("2026-01-05")
         self.assertEqual(
             calendar.holiday_list("2026-01-03", "2026-01-06"), [qs.Date(2026, 1, 5)]
@@ -371,10 +377,16 @@ class TimeComponentTests(unittest.TestCase):
             calendar.business_days_between("2026-01-03", "2026-01-06", True, True), 1
         )
         self.assertEqual(
-            qs.Calendar.WeekendsOnly.holiday_list("2026-01-03", "2026-01-06", True), []
+            qs.Calendar.WeekendsOnly.holiday_list("2026-01-03", "2026-01-06", True),
+            [qs.Date(2026, 1, 3), qs.Date(2026, 1, 4)],
         )
         self.assertEqual(
-            qs.Calendar.WeekendsOnly.business_day_list("2026-01-03", "2026-01-06"), []
+            qs.Calendar.WeekendsOnly.business_day_list("2026-01-03", "2026-01-06"),
+            [qs.Date(2026, 1, 5), qs.Date(2026, 1, 6)],
+        )
+        self.assertEqual(
+            qs.Calendar.NullCalendar.business_day_list("2026-01-03", "2026-01-06"),
+            [qs.Date(2026, 1, day) for day in range(3, 7)],
         )
 
     def test_new_stub_callable_documentation(self):

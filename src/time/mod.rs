@@ -497,8 +497,8 @@ impl Calendar {
         Ok(calendar)
     }
 
-    /// Returns a separate calendar with a native removed-holiday override.
-    /// Added holidays take precedence if both override sets contain the date.
+    /// Returns a copy that treats the date as a business day and clears any
+    /// previous local closure for that date.
     fn with_removed_holiday(&self, date: &Bound<'_, PyAny>) -> PyResult<Self> {
         let mut calendar = self.clone();
         calendar.inner.remove_holiday(calendar_date(date)?);

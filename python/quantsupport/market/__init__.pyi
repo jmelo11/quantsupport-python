@@ -1958,8 +1958,9 @@ class Simulation:
             ``schedule_price`` uses the assembled volatility schedule.
             ``schedule_residual`` equals ``schedule_price - market_price``.
             All prices and residuals are per unit of notional.
-            ``calibrated_sigma`` is absolute short-rate volatility in rate units
-            per square-root year. ``forward_rate`` and ``effective_strike`` are
+            ``calibrated_sigma`` is the equivalent constant volatility from
+            valuation to expiry, in rate units per square-root year. The
+            interval schedule matches variance at each expiry. ``forward_rate`` and ``effective_strike`` are
             decimal rates, with ATM or relative strikes already resolved.
             ``price_error`` equals ``model_price - market_price``, not an absolute
             or relative error. Returns ``None`` whenever no Hull-White quality

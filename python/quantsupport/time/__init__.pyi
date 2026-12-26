@@ -1431,9 +1431,8 @@ class Calendar:
         Returns
         -------
         list of Date
-            Native holiday-list result. TARGET and joint calendars account
-            for local overrides; WeekendsOnly returns an empty list even
-            when weekends or explicit overrides fall within the interval.
+            Closed days after applying local overrides. Include weekends
+            only when requested. A reopened Saturday is a business day.
         """
         ...
 
@@ -1451,8 +1450,8 @@ class Calendar:
         Returns
         -------
         list of Date
-            Native business-day-list result. TARGET and joint calendars
-            account for overrides; WeekendsOnly returns an empty list.
+            Dates for which this calendar returns true from
+            ``is_business_day``, including local overrides.
         """
         ...
 
@@ -1464,8 +1463,8 @@ class Calendar:
         date : Date, datetime.date, or str
             Date to close, in years 1902 through 2198; strings use
             ``YYYY-MM-DD``. Adds an explicit closure even for a date that
-            was already a holiday. Added holidays take precedence over
-            removed holidays in fixed calendars.
+            was already a holiday. Closing a date cancels a previous
+            instruction to open it.
 
         Returns
         -------
@@ -1482,10 +1481,8 @@ class Calendar:
         ----------
         date : Date, datetime.date, or str
             Date to open, in years 1902 through 2198; strings use
-            ``YYYY-MM-DD``. Can open a weekend or statutory holiday, unless
-            the fixed calendar also has an added-holiday override for it.
-            Native joint calendars cancel the opposite override; fixed
-            calendars retain both sets and added holidays take precedence.
+            ``YYYY-MM-DD``. Opening a date cancels a previous closure,
+            including a weekend or statutory holiday.
 
         Returns
         -------

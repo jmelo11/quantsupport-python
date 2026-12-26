@@ -8,7 +8,7 @@ use crate::{
 };
 use pyo3::prelude::*;
 use quantsupport::prelude::{
-    Currency, Date, DayCounter, EuroOptionType, FxEuropeanOptionTrade, FxForwardTrade,
+    Currency, Date, DayCounter, EuroOptionType, FxEuropeanOptionTrade, FxForwardTrade, FxPair,
     MakeFxEuropeanOption, MakeFxForward, MakeInstrument,
 };
 
@@ -159,7 +159,9 @@ pub struct FxOptionPy {
 impl FxOptionPy {
     /// Builds the trade for pricing.
     pub fn build_trade(&self, position: &Trade) -> PyResult<FxEuropeanOptionTrade> {
+        let pair = FxPair::new(self.base_currency, self.quote_currency).map_err(qs_err)?;
         let instrument = MakeFxEuropeanOption::default()
+            .with_pair(pair)
             .with_identifier(self.identifier.clone())
             .with_expiry_date(self.expiry_date)
             .with_strike(self.strike)

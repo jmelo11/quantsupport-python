@@ -247,6 +247,42 @@ def option_market():
     )
 
 
+class BasisSwapTests(unittest.TestCase):
+    def test_basis_swap_side_reverses_value_and_both_curve_exposures(self):
+        overnight, overnight_quotes = flat_curve(qs.MarketIndex.SOFR, "USD", 0.04)
+        term, term_quotes = flat_curve(qs.MarketIndex.TermSOFR3m, "USD", 0.045)
+        quotes = qs.QuoteStore.from_dict(
+            {"reference_date": str(REFERENCE), "quotes": overnight_quotes + term_quotes}
+        )
+        swap = qs.BasisSwap(
+            "BASIS",
+            REFERENCE + "1Y",
+            REFERENCE + "2Y",
+            NOTIONAL,
+            "USD",
+            "SOFR",
+            "TermSOFR3m",
+            pay_spread=0.001,
+        )
+        with qs.PricingContext(
+            quotes,
+            [overnight, term],
+            csa_policy=qs.SingleCurveCSADiscountPolicy("USD", "SOFR"),
+        ) as context:
+            long, short = [
+                context.evaluate(
+                    qs.Trade(swap, REFERENCE, side), ["Value", "Sensitivities"]
+                )
+                for side in (qs.Side.LongReceive, qs.Side.PayShort)
+            ]
+        self.assertGreater(long.price, 0)
+        self.assertAlmostEqual(short.price, -long.price, delta=1e-7)
+        risks = dict(short.raw_sensitivities)
+        self.assertTrue(any(risks.values()))
+        for label, amount in long.raw_sensitivities:
+            self.assertAlmostEqual(risks[label], -amount, delta=1e-7)
+
+
 class RateOptionTests(unittest.TestCase):
     start = REFERENCE + "1Y"
     end = REFERENCE + "15M"
@@ -394,7 +430,7 @@ class RateOptionTests(unittest.TestCase):
             )
 
 
-def fx_market():
+def fx_market(volatility=None):
     dollars, usd_quotes = flat_curve(qs.MarketIndex.SOFR, "USD", DOLLAR_RATE)
     euros, eur_quotes = flat_curve(
         qs.MarketIndex.collateral("EUR", "USD"), "EUR", EURO_RATE
@@ -403,18 +439,49 @@ def fx_market():
     fixings.add(qs.MarketIndex.fx_pair("EUR", "USD"), REFERENCE - "1D", 1.14)
     fx = qs.FxStore()
     fx.add("EUR", "USD", SPOT)
+    surfaces = []
+    quotes = usd_quotes + eur_quotes
+    if volatility is not None:
+        labels = [
+            f"FxCall_EURUSD_{expiry}_Absolute_{strike}"
+            for expiry in ("6M", "1Y", "2Y")
+            for strike in (0.65, 1.10, 1.65)
+        ]
+        quotes.extend({"identifier": name, "mid": volatility} for name in labels)
+        surfaces.append(
+            qs.VolatilitySurfaceConfiguration.from_dict(
+                {
+                    "market_index": {"FxPair": {"base": "EUR", "quote": "USD"}},
+                    "quotes": labels,
+                    "smile_type": "Strike",
+                    "volatility_type": "Black",
+                }
+            )
+        )
     return qs.PricingContext(
-        qs.QuoteStore.from_dict(
-            {"reference_date": str(REFERENCE), "quotes": usd_quotes + eur_quotes}
-        ),
+        qs.QuoteStore.from_dict({"reference_date": str(REFERENCE), "quotes": quotes}),
         [dollars, euros],
         fixings=fixings,
         fx=fx,
+        volatility_surfaces=surfaces,
         csa_policy=qs.SingleCurveCSADiscountPolicy("USD", "SOFR"),
     )
 
 
 class FxSettlementTests(unittest.TestCase):
+    def test_fx_option_pair_preserves_call_put_parity_in_quote_currency(self):
+        def premium(kind):
+            option = qs.FxOption("EURUSD", REFERENCE + "1Y", SPOT, kind, "EUR", "USD")
+            return context.evaluate(
+                qs.Trade(option, REFERENCE, notional=NOTIONAL)
+            ).price
+
+        with fx_market(volatility=0.20) as context:
+            call, put = premium("Call"), premium("Put")
+        self.assertGreater(put, 0)
+        expected = NOTIONAL * SPOT * (math.exp(-EURO_RATE) - math.exp(-DOLLAR_RATE))
+        self.assertAlmostEqual(call - put, expected, delta=1e-7)
+
     def test_ndf_fixes_before_delivery_and_discounts_in_settlement_currency(self):
         future_date = REFERENCE + "6M"
         time_to_fixing = qs.DayCounter.Actual365.year_fraction(REFERENCE, future_date)
