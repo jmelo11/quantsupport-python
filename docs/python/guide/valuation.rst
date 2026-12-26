@@ -403,10 +403,18 @@ simple interest for the underlying rate index.
 Simulated paths are stored as plain numbers. They do not keep the calibration
 inputs and carry no sensitivities to spot or volatility. This differs from
 the ``LgmMarketModel`` calculations used by scripting and XVA. The
-standalone Hull–White path generator uses Euler steps and requires a positive
-alpha. To check discretization error, refine the time grid. To check sampling
-error, compare different path counts and seeds. The LGM model also supports a
-zero lambda.
+standalone Hull–White path generator uses exact conditional Gaussian
+transitions. Fixed volatility supports zero mean reversion. Calibration
+requires positive mean reversion. The transition variance integrates
+squared volatility with exponential decay over all intervals within the step.
+A volatility change at the end of a step affects the next step.
+
+The deterministic shift adds the covariance of the Gaussian factor and its
+time integral to the initial forward rate. The generator approximates the
+forward with a one-day curve difference. To check sampling error, compare
+different path counts and seeds. When discounting by numerically integrating
+short rates, refine the grid to check the integration error. The LGM model
+also supports a zero lambda.
 
 Coupon interest between two dates
 ----------------------------------

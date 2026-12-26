@@ -272,7 +272,7 @@ Each notebook checks the library's results by an independent calculation:
 | Caps | Black formula by hand; caplet–floorlet parity; cap equals the sum of its caplets |
 | Callable bond | OAS round trip; callable value below the noncallable value; finer grids |
 | Volatility | Smile interpolation; rate and volatility shocks affect only their own inputs |
-| Simulation | Calibration price errors and strike range; seeds; mean and variance against the Euler formulas |
+| Simulation | Calibration residuals, repeatable seeds and analytical Gaussian moments on monthly and annual grids |
 | Portfolio introduction | PV, risk and payments equal the sums over positions; central differences on zero rates; discounted payments equal PV; repeated and opposite positions |
 | Coupon and cashflow aggregation | PV, sensitivities and payment totals equal the sums over positions; merged notionals, weighted rates and spreads; TermSOFR3m coupons stay separate |
 | Portfolio risk | Rate and volatility sensitivities against central differences; discounted signed payments |
@@ -284,8 +284,8 @@ Tolerances, seeds, and grids are visible in the code. Formula checks,
 calibration checks, grid checks, and sampling checks each test something
 different. Keep in mind:
 
-- Simulated Hull–White paths use Euler time steps and are returned as plain
-  numbers. They carry no sensitivities to the input quotes.
+- Hull–White uses exact Gaussian transitions across all volatility intervals
+  within each step. The stored paths carry no sensitivities to the input quotes.
 - A script's result variable may include a control-variate adjustment, which
   reduces Monte Carlo noise. With a finite number of paths, the unadjusted
   payment PVs may not add up to that result.

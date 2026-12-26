@@ -11,10 +11,11 @@ and examines their distribution and sampling precision.
 calibration source, and path-generation settings explained in the notebook.
 
 The study reports calibration diagnostics and distinguishes Black quote
-volatility from absolute model sigma. It reconstructs Gaussian mean/variance
-recursions, checks repeated seeds, and separates sampling error from Euler
-time-grid bias. Positive mean reversion is required here. Exported numerical
-paths have no quote-risk pillars and are not differentiated exposure paths.
+volatility from absolute model sigma. It checks repeated seeds and compares
+sample means and variances with analytical values on monthly and annual
+grids. The first annual step spans two changes in calibrated volatility.
+The generator uses exact Gaussian transitions with positive mean reversion.
+Exported numerical paths carry no sensitivities to the calibration quotes.
 
 The notebook imports its local [market_data.py](market_data.py) directly.
 

@@ -141,6 +141,46 @@ class DictAndScriptTests(unittest.TestCase):
         with qs.PricingContext(quotes, curves, simulations=[fixed]) as context:
             self.assertIsNone(context.simulation("SOFR").calibration_diagnostics())
 
+    def test_hull_white_shift_matches_the_curve_fit_for_each_seeded_path(self):
+        # With the same draws, r(2σ) - 2r(σ) + r(0) cancels both the
+        # initial forward and the random factor, leaving σ² B(0,t)².
+        alpha = 0.1
+        sigma = 0.01
+
+        def simulate(volatility):
+            configuration = qs.SimulationConfiguration.from_dict(
+                {
+                    "market_index": "SOFR",
+                    "model": {
+                        "HullWhite": {
+                            "alpha": alpha,
+                            "parameter_source": {"Fixed": {"sigma": volatility}},
+                        }
+                    },
+                    "n_paths": 4,
+                    "seed": 42,
+                    "horizon": "5Y",
+                    "frequency": "Annual",
+                    "day_counter": "Actual365",
+                }
+            )
+            context = self.make_context()
+            context.simulation_configurations = [configuration]
+            with context:
+                simulation = context.simulation("SOFR")
+                return simulation.paths(), simulation.dates(), context.quotes.reference_date
+
+        base, dates, reference = simulate(0.0)
+        single, _, _ = simulate(sigma)
+        doubled, _, _ = simulate(2 * sigma)
+        differences = doubled - 2 * single + base
+        self.assertEqual(differences.shape, (4, 5))
+        for date in dates:
+            years = qs.DayCounter.Actual365.year_fraction(reference, date)
+            loading = -math.expm1(-alpha * years) / alpha
+            for observed in differences[str(date)]:
+                self.assertAlmostEqual(observed, (sigma * loading) ** 2, delta=1e-12)
+
     def test_sparse_volatility_grids_and_upper_cube_boundaries(self):
         surface_nodes = [
             ("6M", "0.02", 0.20),
