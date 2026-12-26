@@ -564,6 +564,7 @@ mod tests {
 
     #[test]
     fn incomplete_native_risk_rows_are_rejected_before_conversion() {
+        Python::initialize();
         let missing_value = SensitivityMap::default().with_instrument_keys(&["SOFR".into()]);
         let missing_label = SensitivityMap::default().with_exposure(&[1.0]);
         for invalid in [missing_value, missing_label] {

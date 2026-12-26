@@ -136,73 +136,55 @@ fn quantsupport(m: &Bound<'_, PyModule>) -> PyResult<()> {
 
 #[cfg(test)]
 mod tests {
-    use std::ffi::CString;
+    use pyo3::{prelude::*, sync::PyOnceLock, types::PyDict};
 
-    use pyo3::{prelude::*, types::PyDict};
-
-    #[test]
-    fn python_zero_curve_contracts() {
+    fn run_python_contracts(test_cases: &[&str]) -> PyResult<()> {
+        // Cargo runs both suites in the same interpreter, possibly on different threads.
+        static BINDINGS: PyOnceLock<()> = PyOnceLock::new();
         Python::initialize();
         Python::attach(|py| {
-            let run = || -> PyResult<()> {
+            BINDINGS.get_or_try_init(py, || {
                 let module = PyModule::new(py, "quantsupport")?;
                 super::quantsupport(&module)?;
                 py.import("sys")?
                     .getattr("modules")?
-                    .set_item("quantsupport", module)?;
-                let globals = PyDict::new(py);
-                globals.set_item("__name__", "zero_curve_contract_tests")?;
-                let source = CString::new(include_str!("../tests/test_zero_curves.py"))
-                    .map_err(|error| pyo3::exceptions::PyValueError::new_err(error.to_string()))?;
-                py.run(&source, Some(&globals), None)?;
-                py.run(c"suite = unittest.defaultTestLoader.loadTestsFromTestCase(ZeroCurveTests)\nresult = unittest.TextTestRunner(verbosity=2).run(suite)\nassert result.wasSuccessful(), 'Zero-curve contract tests failed'", Some(&globals), None)
-            };
-            if let Err(error) = run() {
-                error.print(py);
-                panic!("Python zero-curve contract tests failed");
-            }
-        });
+                    .set_item("quantsupport", module)
+            })?;
+
+            // Give unittest the same import root as `python -m unittest discover -s tests`.
+            let globals = PyDict::new(py);
+            globals.set_item("test_dir", concat!(env!("CARGO_MANIFEST_DIR"), "/tests"))?;
+            globals.set_item("test_cases", test_cases)?;
+            py.run(
+                c"
+import sys
+import unittest
+
+sys.path.insert(0, test_dir)
+try:
+    suite = unittest.defaultTestLoader.loadTestsFromNames(test_cases)
+    result = unittest.TextTestRunner(verbosity=2).run(suite)
+    if not result.wasSuccessful():
+        raise AssertionError(f'Python contract tests failed for {test_cases}')
+finally:
+    sys.path.remove(test_dir)
+",
+                Some(&globals),
+                None,
+            )
+        })
     }
 
     #[test]
-    fn python_dict_and_script_contracts() {
-        Python::initialize();
-        Python::attach(|py| {
-            let run = || -> PyResult<()> {
-                let module = PyModule::new(py, "quantsupport")?;
-                super::quantsupport(&module)?;
-                py.import("sys")?
-                    .getattr("modules")?
-                    .set_item("quantsupport", module)?;
-                let globals = PyDict::new(py);
-                globals.set_item("__name__", "binding_contract_tests")?;
-                globals.set_item(
-                    "__file__",
-                    concat!(
-                        env!("CARGO_MANIFEST_DIR"),
-                        "/tests/test_dict_and_scripting.py"
-                    ),
-                )?;
-                let source = CString::new(include_str!("../tests/test_dict_and_scripting.py"))
-                    .map_err(|error| pyo3::exceptions::PyValueError::new_err(error.to_string()))?;
-                py.run(&source, Some(&globals), None)?;
-                py.run(c"suite = unittest.defaultTestLoader.loadTestsFromTestCase(DictAndScriptTests)\nresult = unittest.TextTestRunner(verbosity=2).run(suite)\nassert result.wasSuccessful(), 'Python binding contract tests failed'", Some(&globals), None)?;
-                globals.set_item(
-                    "__file__",
-                    concat!(
-                        env!("CARGO_MANIFEST_DIR"),
-                        "/tests/test_trade_instrument.py"
-                    ),
-                )?;
-                let source = CString::new(include_str!("../tests/test_trade_instrument.py"))
-                    .map_err(|error| pyo3::exceptions::PyValueError::new_err(error.to_string()))?;
-                py.run(&source, Some(&globals), None)?;
-                py.run(c"suite = unittest.defaultTestLoader.loadTestsFromTestCase(TradeInstrumentTests)\nresult = unittest.TextTestRunner(verbosity=2).run(suite)\nassert result.wasSuccessful(), 'Trade/instrument contract tests failed'", Some(&globals), None)
-            };
-            if let Err(error) = run() {
-                error.print(py);
-                panic!("Python binding contract tests failed");
-            }
-        });
+    fn python_zero_curve_contracts() -> PyResult<()> {
+        run_python_contracts(&["test_zero_curves.ZeroCurveTests"])
+    }
+
+    #[test]
+    fn python_dict_and_script_contracts() -> PyResult<()> {
+        run_python_contracts(&[
+            "test_dict_and_scripting.DictAndScriptTests",
+            "test_trade_instrument.TradeInstrumentTests",
+        ])
     }
 }
