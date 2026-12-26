@@ -263,6 +263,86 @@ class RateOptionTests(unittest.TestCase):
             day_counter=day_counter,
         ).build()
 
+    def cap(self, day_counter=None):
+        return qs.CapFloor(
+            "CAP", self.start, self.end, 0.04, NOTIONAL, "USD", "SOFR", "Cap",
+            day_counter=day_counter,
+        )
+
+    @staticmethod
+    def hull_white(family, parameter_source, index="SOFR"):
+        model = {"HullWhite": {"alpha": 0.1, "parameter_source": parameter_source}}
+        return qs.PricerConfiguration.from_dict({
+            "instrument_type": family,
+            "pricer": "HullWhiteClosedForm",
+            "models": [{"market_index": index, "model": model}],
+        })
+
+    def assert_offsetting_positions(self, bought, sold):
+        self.assertGreater(bought.price, 0.0)
+        self.assertAlmostEqual(bought.price, -sold.price)
+        bought_risk = dict(bought.raw_sensitivities)
+        sold_risk = dict(sold.raw_sensitivities)
+        self.assertEqual(bought_risk.keys(), sold_risk.keys())
+        for label, amount in bought_risk.items():
+            self.assertAlmostEqual(amount, -sold_risk[label])
+
+    def test_cap_and_caplet_choose_pricers_independently_for_the_same_index(self):
+        cap = qs.Trade(self.cap(), REFERENCE)
+        caplet = qs.Trade(self.optionlet("Caplet"), REFERENCE, notional=NOTIONAL)
+        context = option_market()
+        with context:
+            default_price = context.evaluate(caplet).price
+            self.assertGreater(default_price, 0.0)
+        context.pricer_configurations = [
+            self.hull_white("CapFloor", {"Fixed": {"sigma": 0.0}}),
+            qs.PricerConfiguration.from_dict({
+                "instrument_type": "CapletFloorlet", "pricer": "BlackClosedForm",
+            }),
+        ]
+        with context:
+            # At zero volatility the out-of-the-money cap has no time value.
+            self.assertEqual(context.evaluate(cap).price, 0.0)
+            self.assertAlmostEqual(context.evaluate(caplet).price, default_price)
+
+    def test_fixed_hull_white_cap_and_short_caplet_offset_without_a_surface(self):
+        context = option_market()
+        context.volatility_surface_configurations = []
+        context.pricer_configurations = [
+            self.hull_white(family, {"Fixed": {"sigma": 0.01}})
+            for family in ("CapFloor", "CapletFloorlet")
+        ]
+        cap = qs.Trade(self.cap(), REFERENCE)
+        caplet = qs.Trade(
+            self.optionlet("Caplet"), REFERENCE, qs.Side.PayShort, notional=NOTIONAL
+        )
+        with context:
+            bought = context.evaluate(cap, ["Value", "Sensitivities"])
+            sold = context.evaluate(caplet, ["Value", "Sensitivities"])
+            self.assert_offsetting_positions(bought, sold)
+            curve_risk = dict(bought.raw_sensitivities)
+            self.assertGreater(curve_risk["ZeroRate_USD_SOFR_2Y"], 0.0)
+
+    def test_unsupported_cap_configurations_do_not_fall_back_to_black(self):
+        calibrated = {"Calibrated": {
+            "source": {"Surface": {"market_index": "SOFR"}},
+            "calibration_basket": {"strike": "Atm"},
+        }}
+        monte_carlo = qs.PricerConfiguration.from_dict({
+            "instrument_type": "CapFloor", "pricer": "BlackMonteCarlo",
+        })
+        other_index = self.hull_white("CapFloor", {"Fixed": {"sigma": 0.01}}, "ESTR")
+        for configuration, message in (
+            (other_index, "fixed sigma for SOFR"),
+            (self.hull_white("CapFloor", calibrated), "fixed sigma for SOFR"),
+            (monte_carlo, "got BlackMonteCarlo"),
+        ):
+            with self.subTest(configuration=configuration):
+                context = option_market()
+                context.pricer_configurations = [configuration]
+                with context, self.assertRaisesRegex(qs.QuantSupportValueError, message):
+                    context.evaluate(qs.Trade(self.cap(), REFERENCE))
+
     def test_cap_floor_parity_uses_index_rate_and_contractual_accrual(self):
         # SOFR is quoted ACT/360, while the discount curve uses ACT/365.
         index_accrual = qs.DayCounter.Actual360.year_fraction(self.start, self.end)
@@ -284,17 +364,7 @@ class RateOptionTests(unittest.TestCase):
                         NOTIONAL * discount * accrual * (forward - 0.04),
                         places=7,
                     )
-                    cap = qs.CapFloor(
-                        "CAP",
-                        self.start,
-                        self.end,
-                        0.04,
-                        NOTIONAL,
-                        "USD",
-                        "SOFR",
-                        "Cap",
-                        day_counter=override,
-                    )
+                    cap = self.cap(override)
                     rebuilt = qs.MakeCapFloor.from_dict(cap.to_dict()).build()
                     self.assertEqual(rebuilt.day_counter, option.day_counter)
                     self.assertAlmostEqual(
@@ -309,13 +379,8 @@ class RateOptionTests(unittest.TestCase):
         with option_market() as context:
             bought = context.evaluate(long, requests)
             sold = context.evaluate(short, requests)
-            self.assertGreater(bought.price, 0.0)
-            self.assertAlmostEqual(sold.price, -bought.price)
-            bought_risk = dict(bought.raw_sensitivities)
+            self.assert_offsetting_positions(bought, sold)
             sold_risk = dict(sold.raw_sensitivities)
-            self.assertEqual(sold_risk.keys(), bought_risk.keys())
-            for label, amount in bought_risk.items():
-                self.assertAlmostEqual(sold_risk[label], -amount)
             pillar = "CapletFloorlet_USD_SOFR_3M_1Y_Absolute_0.04_Straddle_Black"
             bump = 1e-5
             values = []

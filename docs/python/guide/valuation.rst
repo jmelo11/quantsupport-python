@@ -305,17 +305,45 @@ compares these settings.
 Options, calibration, and simulation
 ------------------------------------
 
-Each option type has its own pricer and market inputs:
+Each option type has its own pricer and market inputs.
 
-- caps, floors, caplets, and floorlets use Black pricing;
-- a European equity option needs its spot fixing and its forward and dividend
-  conventions;
-- a European swaption needs an explicit ``EuropeanSwaption`` and
+- Caps, floors, caplets, and floorlets default to ``BlackClosedForm`` with a
+  volatility surface, and can also use ``HullWhiteClosedForm``.
+- A European equity option needs its spot fixing and its forward and dividend
+  conventions.
+- A European swaption needs an explicit ``EuropeanSwaption`` and
   ``HullWhiteClosedForm`` pricer configuration.
 
-This swaption example reuses the simple curve market with a fixed absolute
-short-rate sigma. It illustrates the model; it is not calibrated to a
-volatility surface.
+Configure ``CapFloor`` and ``CapletFloorlet`` independently. For Hull–White,
+supply a model for the option's index with positive mean reversion ``alpha``
+in inverse years and a fixed, nonnegative short-rate volatility ``sigma``.
+Here ``0.01`` means 100 basis points per square root of a year. No volatility
+surface is needed. These two product families do not support calibration
+at valuation time or Monte Carlo pricing.
+
+.. code-block:: python
+   :name: guide-python-optionlets
+
+   context.pricer_configurations = [
+       qs.PricerConfiguration.from_dict({
+           "instrument_type": family,
+           "pricer": "HullWhiteClosedForm",
+           "models": [{"market_index": "SOFR", "model": {"HullWhite": {
+               "alpha": 0.1, "parameter_source": {"Fixed": {"sigma": 0.01}},
+           }}}],
+       })
+       for family in ("CapFloor", "CapletFloorlet")
+   ]
+   caplet = qs.MakeCapletFloorlet(
+       identifier="USD-CAPLET", start_accrual_date=reference + "1Y",
+       end_accrual_date=reference + "15M", strike=0.03, currency="USD",
+       market_index="SOFR", payoff_type="Caplet",
+   ).build()
+   with context:
+       caplet_trade = qs.Trade(caplet, reference, notional=1_000_000)
+       print(context.evaluate(caplet_trade).price)
+
+The following swaption uses the same fixed short-rate volatility.
 
 .. code-block:: python
    :name: guide-python-swaption
@@ -338,7 +366,7 @@ volatility surface.
        )
        print(option_result.price)
 
-To calibrate instead, replace the fixed parameter source with
+To calibrate the swaption model, replace the fixed parameter source with
 ``Calibrated``. Choose ``Surface`` or ``Cube`` and an explicit calibration
 basket, and give the context that surface's or cube's quotes and configuration.
 A cube basket selects one tenor per expiry. The quote side and strike-range

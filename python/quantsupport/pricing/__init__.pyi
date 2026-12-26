@@ -221,8 +221,10 @@ class PricerConfiguration:
 
     Build loan configurations with loan(), or load serialized configurations
     through from_dict() or from_dict_list().
-    They select an engine for an instrument family; they are not Python-pricer
-    registrations. Native compatibility checks run when the context is validated.
+    CapFloor and CapletFloorlet each default to BlackClosedForm. To use
+    HullWhiteClosedForm, provide a HullWhite model with a fixed short-rate
+    volatility for the instrument's market index. Native pricers validate
+    product-specific model inputs at evaluation.
     """
 
     def __repr__(self) -> str: ...
