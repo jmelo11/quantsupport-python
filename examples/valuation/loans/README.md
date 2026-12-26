@@ -37,9 +37,10 @@ python examples/run_notebooks.py valuation/loans
 
 See the [valuation catalog](../README.md) for other products.
 
-The final verification section reconstructs the French payment independently,
-checks principal conservation with prepayment, discounts expected receipts to
-their native PVs, reconstructs par fixed agreements under both amortization
-assumptions, and checks funding-spread PV01 with central revaluation. These are
-projected/expected-receipt valuations: coupon bounds do not include option time
-value, and borrower CDS quotes are an illustrative credit proxy.
+The notebook checks that total principal receipts equal the original loan
+amount under each prepayment assumption. The final section reconstructs
+the level monthly payment, discounts expected receipts, reprices both
+par agreements and checks funding-spread PV01 by central differences.
+Each monetary comparison allows one euro cent. Coupon bounds apply to
+projected rates and exclude option time value. The borrower CDS quotes
+serve as an illustrative credit proxy.

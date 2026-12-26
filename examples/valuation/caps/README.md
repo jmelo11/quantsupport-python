@@ -7,15 +7,14 @@
 The local [market_data.py](market_data.py) loads illustrative 2026-02-24
 USD/SOFR curves and the Black caplet surface from the local
 [market snapshot](../../data/hullwhite).
-Rates and strikes are decimals; every example uses an absolute strike, so
-`0.045` means 4.5%. Relative-strike interpretation is consumer-specific and is
-not assumed here. Rate derivatives scale by `1e-4` for +1 bp P&L;
-Black-volatility derivatives scale by `0.01` for +1 volatility point.
+Rates and absolute strikes are decimals, so `0.045` means 4.5%. Multiply
+rate derivatives by `1e-4` for a +1 bp move and Black volatility derivatives
+by `0.01` for a +1 volatility point move.
 
 The notebook independently implements the Black formula with `math.erf`,
 checks caplet/floorlet parity, and reconstructs the cap from eight explicitly
-dated caplets. It specifies the engine's Actual/360 expiry/accrual conventions;
-this is a period-forward caplet study, not a daily-observed overnight payoff.
+dated caplets. Each caplet uses a single period forward inferred from
+discount factors. Time to expiry and interest accrual both use Actual/360.
 
 Follow the [shared setup](../../README.md#install-and-run), then run this product
 folder from the repository root:

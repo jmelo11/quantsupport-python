@@ -16,6 +16,11 @@ using [data/credit_curves.json](data/credit_curves.json). A reusable
 `ZeroRateTermStructure` also supports dated pillars. The notebook compares netting and
 variation-margin effects using identical market paths.
 
+The notebook reconciles each signed initial exposure to the swap pricer
+within USD 1e-6. The rate model uses the SOFR curve's Actual/360 day counter.
+It also checks the signed exposure identity, the effect of netting on EPE,
+and the invariance of the raw exposure profiles when margin is disabled.
+
 The ATM calibration basket stops at the portfolio's three-year horizon.
 When extending it, verify that the new effective strikes remain inside the
 shared surface's quoted smile, or choose an explicit extrapolation policy.

@@ -6,7 +6,10 @@ states its assumptions, and explains the results. They assume you know the
 financial products and introduce the library as they go.
 
 Run the cells in order in a fresh kernel. The notebooks are saved with their
-outputs, which the documentation site displays.
+outputs, which the documentation site displays. Each notebook checks a
+financial result against an identity, an independent calculation or an
+explicit tolerance. If an assertion fails, inspect the inputs and units
+before interpreting the tables or charts.
 
 ## Catalog by financial workflow
 

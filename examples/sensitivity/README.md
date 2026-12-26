@@ -7,11 +7,14 @@ For curve-risk transformations, run the self-contained
 python examples/sensitivity/risk_reprojection.py
 ```
 
-It bootstraps an ESTR curve from deposit quotes and reports one EUR swap's
-sensitivities against deposits, implied OIS quotes, and post-bootstrap zero
-rates. It verifies that the NPV is identical in all three bases. The new
-`RiskContext` snapshots retain the usual `evaluate()` and portfolio API and
-can be used after the original context scope closes.
+It bootstraps a €STR curve from deposits and reports one EUR swap's risk
+against deposit rates, implied par OIS rates and continuously compounded
+zero rates. Each `RiskContext` retains a snapshot of the same market, so
+the swap has the same NPV under all three choices of risk factors.
+
+The script moves each deposit rate by ±0.1 bp and observes how the OIS and
+zero rates change. Applying the chain rule to each set of sensitivities
+must recover the original deposit PV01s within EUR 0.00001 per basis point.
 
 Start with [How a portfolio works](portfolio.ipynb) for a step-by-step
 introduction to `qs.Portfolio`. It builds a deposit and two opposing swap
@@ -61,15 +64,13 @@ without accrual NII allocation. Built-in pricers differentiate one trade at a ti
 Sensitivities are raw derivatives per unit zero-rate input; multiply by `0.0001`
 to estimate a +1 bp PV change for these decimal-rate pillars.
 
-explains the editable inputs and result sheets.
-
-The mixed portfolio risk notebook imports its local [market_data.py](market_data.py)
-directly; the introduction and aggregation notebooks define their markets inline.
-
-Rate and volatility derivatives are checked with separate central revaluations.
-Swap cashflows receive explicit trade/leg signs before aggregation; the signed
-payment PV report reconciles the swap and bond rather than adding both swap
-legs as receipts. The finite stress illustrates nonlinear hedge residuals.
+The mixed portfolio risk notebook loads its inputs from
+[market_data.py](market_data.py). It first reconciles the portfolio PV and
+every sensitivity with the sum of the individual trades. It then moves
+rates and volatilities separately and checks the corresponding central
+differences. The swap and bond cashflows already include their payment signs.
+Discounting them by trade checks each PV. A +100 bp rate shock shows how
+much the full revaluation differs from the first-order estimate.
 
 Follow the [shared setup](../README.md#install-and-run). Run this scope from the
 repository root with:
@@ -77,9 +78,6 @@ repository root with:
 ```bash
 python examples/run_notebooks.py sensitivity/portfolio_risk.ipynb
 ```
-
-The benchmark compares recorded curve, PV and rate-risk results with explicit
-tolerances and reports a remaining FX-risk-definition discrepancy separately.
 
 For contract-level analytics, see [valuation](../valuation/README.md). For
 legal netting and future exposure, see [CVA/XVA](../cva/README.md).

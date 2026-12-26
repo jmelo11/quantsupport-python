@@ -9,12 +9,16 @@
 The local [market_data.py](market_data.py) loads illustrative USD/SOFR inputs
 from the local [rate snapshot](../../data/hullwhite) and USD/CLP inputs from
 the [bootstrap snapshot](../../data/bootstrap).
-It loads curves without volatility inputs because these swap valuations use curves.
 
-The studies explicitly verify signed discounted cashflows, reversed positions,
-the fixed-leg annuity/par-coupon identity, FX reciprocity, and cancellation of
-matching principal exchanges. CLP cashflows remain labelled CLP even though
-the USD-collateralized native position PV is already reported in USD.
+The USD swap examples check signed discounted cashflows and the effect of
+reversing a position. The par-coupon calculation uses the SOFR calendar
+and Modified Following convention for both accrual boundaries and payment
+dates. The fixed-leg annuity also predicts the change in PV when the
+contract coupon rises by one basis point.
+
+The currency example checks reciprocal FX rates and the cancellation of
+principal repayments at maturity. The payment amounts remain in CLP. The
+valuation under USD collateral reports the position PV in USD.
 
 Follow the [shared setup](../../README.md#install-and-run), then run this product
 folder from the repository root:

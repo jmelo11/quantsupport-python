@@ -13,6 +13,20 @@ import nbformat
 import run_notebooks as runner
 
 
+class NotebookSelectionTests(TestCase):
+    def test_selecting_a_notebook_and_its_folder_runs_it_once(self):
+        notebook = "hullwhite/simulations.ipynb"
+        self.assertEqual(
+            runner._select_notebooks([notebook, "hullwhite"]),
+            [runner.EXAMPLES / notebook],
+        )
+
+    def test_empty_selection_and_paths_outside_the_examples_are_rejected(self):
+        for selector in ["hullwhite/data", "../README.md", "unknown.ipynb"]:
+            with self.subTest(selector=selector), self.assertRaises(ValueError):
+                runner._select_notebooks([selector])
+
+
 class KernelEnvironmentTests(TestCase):
     def setUp(self):
         self.identity = {

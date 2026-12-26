@@ -9,10 +9,11 @@ rate and volatility drivers of swap and caplet value.
 
 The notebook imports its local [market_data.py](market_data.py) directly.
 
-Assertions reconstruct an interior smile point and verify that a rate-only
-shock leaves quoted volatility unchanged, while a volatility-only shock leaves
-the curve and vanilla-swap PV unchanged. Numerical P&L retains the difference
-between quote shocks, zero-rate shifts and changes in realized future rates.
+The notebook checks the two-year volatility at a 4% strike by interpolating
+between the 3.5% and 4.5% quotes. Raising rate quotes by 10 bp leaves
+quoted volatility unchanged. Raising each Black volatility by one point
+increases the caplet value while leaving the five-year discount factor
+and swap PV unchanged.
 
 Follow the [shared setup](../README.md#install-and-run). Run this scope from the
 repository root with:

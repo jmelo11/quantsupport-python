@@ -9,10 +9,10 @@ OIS quotes, then checks deposit repricing and the forward-rate identity.
 
 The notebook imports its local [market_data.py](market_data.py) directly.
 
-Independent checks reprice the short deposit and recover a simple forward from
-two discount factors. The resulting zero-rate table distinguishes zero rates
-from par market quotes; positive-rate discount-factor behavior is identified
-as snapshot-specific, not a universal restriction.
+The notebook reprices the one-day deposit and recovers a simple forward
+from two discount factors. The zero-rate table distinguishes continuously
+compounded zero rates from par OIS quotes. Discount factors decrease over
+intervals with positive forward rates and can rise when forwards are negative.
 
 Follow the [shared setup](../README.md#install-and-run), then open the notebook
 in a fresh kernel. Run this scope from the repository root with:
