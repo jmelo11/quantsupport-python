@@ -357,9 +357,15 @@ class GuideAndStudyTests(unittest.TestCase):
         }
         self.assertEqual(source_paths, actual)
         index = (ROOT / "docs/python/studies/index.rst").read_text()
+        catalog = (ROOT / "examples/README.md").read_text()
         for slug, source in entries:
             self.assertIn(f"notebooks/{slug}", index)
             self.assertTrue((ROOT / source).is_file())
+            self.assertIn(
+                "[Open in Colab](https://colab.research.google.com/github/"
+                f"jmelo11/quantsupport-python/blob/main/{source})",
+                catalog,
+            )
             notebook = json.loads((ROOT / source).read_text())
             provenance = notebook["metadata"].get("execution_environment")
             cells = [
@@ -635,6 +641,12 @@ class RenderedReferenceTests(unittest.TestCase):
         for path in studies:
             page = Text(path.read_text())
             self.assertIn("documentation build does not execute", page.text)
+            self.assertIn(
+                "https://colab.research.google.com/github/"
+                f"jmelo11/quantsupport-python/blob/main/{canonical[path.stem]}",
+                page.hrefs,
+            )
+            self.assertNotIn("google.colab", page.text)
             downloads = [
                 href
                 for href in page.hrefs

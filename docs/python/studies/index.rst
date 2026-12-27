@@ -9,9 +9,10 @@ Use the :doc:`Python guide <../guide/index>` for shared conventions and the
 :doc:`API reference <../../autoapi/quantsupport/index>` to look up a method.
 
 Each page displays the code, tables and figures saved in the notebook.
-The documentation build reads those outputs directly. To try different
-inputs, open the notebook with its companion files and run the cells in
-order.
+To try different inputs, select **Open in Colab** on any page and choose
+**Runtime → Run all** in a fresh Python runtime. The first code cell
+installs QuantSupport from PyPI and downloads any companion files from
+the matching GitHub release.
 
 Curve construction
 ------------------

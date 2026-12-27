@@ -11,6 +11,16 @@ With it you can:
 
 Results are returned as numbers and pandas tables.
 
+## Try a valuation in Google Colab
+
+[![Open the first swap in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/jmelo11/quantsupport-python/blob/main/examples/valuation/swaps/tour.ipynb)
+
+Open the receive-fixed swap above or choose one of the
+[15 example notebooks](examples/README.md#catalog-by-financial-workflow).
+Select **Runtime → Run all** in a fresh Python runtime. The first cell installs
+QuantSupport from PyPI and fetches any market data and helper files from the
+matching GitHub release. You can edit the inputs and rerun the valuation.
+
 ## Install
 
 QuantSupport requires Python 3.9 or later. Installing it also installs pandas.
