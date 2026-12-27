@@ -1,13 +1,22 @@
 //! Resolve the rate models and market inputs for a dated Python payoff.
-use super::PricingContext;
-use crate::{common::conversion::qs_err, instruments::scripting::ScriptedProduct};
+
+use std::collections::HashMap;
+
 use pyo3::PyResult;
 use quantsupport::prelude::{
-    CalibrationSource, ConstructedElementRequest, DayCounter, LgmMarketModel, LgmRateModel,
-    MarketDataProvider, MarketDataRequest, MarketIndex, ModelConfiguration, ParameterSource,
-    Recorded, Scalar, ScriptEngine,
+    CalibrationSource, ConstructedElementRequest, LGMMarketModel, LGMRateModel, MarketDataProvider,
+    MarketDataRequest, MarketIndex, ModelConfiguration, ParameterSource, QSError, Recorded, Scalar,
+    ScriptEngine,
 };
-use std::collections::HashMap;
+
+use super::PricingContext;
+use crate::{
+    common::{
+        conversion::qs_err,
+        errors::{invalid_value, not_found},
+    },
+    instruments::scripting::ScriptedProduct,
+};
 
 type RateModels = Vec<(MarketIndex, ModelConfiguration)>;
 
@@ -25,7 +34,7 @@ impl PricingContext {
                 if let Some(model) = configuration.model(index) {
                     if matches!(
                         model,
-                        ModelConfiguration::Lgm { .. } | ModelConfiguration::HullWhite { .. }
+                        ModelConfiguration::LGM { .. } | ModelConfiguration::HullWhite { .. }
                     ) {
                         assignments.insert(index.clone(), model.clone());
                     }
@@ -35,7 +44,7 @@ impl PricingContext {
         for configuration in self.inner.simulation_configurations() {
             if matches!(
                 configuration.model(),
-                ModelConfiguration::Lgm { .. } | ModelConfiguration::HullWhite { .. }
+                ModelConfiguration::LGM { .. } | ModelConfiguration::HullWhite { .. }
             ) {
                 assignments.insert(
                     configuration.market_index().clone(),
@@ -50,7 +59,7 @@ impl PricingContext {
             );
         }
         if !assignments.contains_key(discount_index) {
-            return Err(crate::common::errors::invalid_value(format!(
+            return Err(invalid_value(format!(
                 "no rate model configured for script discount index '{discount_index}'; supply script.models or context model configurations",
             )));
         }
@@ -59,8 +68,11 @@ impl PricingContext {
         Ok(assignments)
     }
 
-    /// Keep the requested curve references alive until the simulated payoff is evaluated.
-    pub(super) fn price_script(
+    /// Simulates a dated payoff using the discount curve's time basis for every rate factor.
+    ///
+    /// # Errors
+    /// Propagates missing market inputs, model calibration errors and script evaluation failures.
+    pub fn price_script(
         &self,
         script: &ScriptedProduct,
         n_paths: usize,
@@ -72,7 +84,7 @@ impl PricingContext {
                 self.inner.base_index().clone()
             }
             None => {
-                return Err(crate::common::errors::invalid_value(
+                return Err(invalid_value(
                     "scripts outside the context base currency require an explicit discount_index",
                 ));
             }
@@ -90,9 +102,7 @@ impl PricingContext {
             .iter()
             .map(|(index, _)| {
                 store.discount_curve(index).ok_or_else(|| {
-                    crate::common::errors::invalid_value(format!(
-                        "no bootstrapped curve for script model '{index}'"
-                    ))
+                    invalid_value(format!("no bootstrapped curve for script model '{index}'"))
                 })
             })
             .collect::<PyResult<Vec<_>>>()?;
@@ -100,15 +110,15 @@ impl PricingContext {
         let reference_date = self.inner.evaluation_date();
         let day_counter = store
             .discount_curve(&discount_index)
-            .ok_or_else(|| {
-                crate::common::errors::not_found(format!(
-                    "no script discount curve '{discount_index}'"
-                ))
-            })?
+            .ok_or_else(|| not_found(format!("no script discount curve '{discount_index}'")))?
             .curve()
             .day_counter()
-            .unwrap_or(DayCounter::Actual365);
-        let mut market_model = LgmMarketModel::new(
+            .ok_or_else(|| {
+                qs_err(QSError::ValueNotSetErr(format!(
+                    "Day count for script discount curve {discount_index}"
+                )))
+            })?;
+        let mut market_model = LGMMarketModel::new(
             script.currency(),
             discount_index.clone(),
             reference_date,
@@ -121,7 +131,7 @@ impl PricingContext {
         {
             let (configuration, mean_reversion) = lgm_configuration(index, configuration)?;
             let plain_curve = element.to_f64_term_structure(day_counter).map_err(qs_err)?;
-            let resolved = LgmRateModel::from_configuration(
+            let resolved = LGMRateModel::from_configuration(
                 &configuration,
                 &plain_curve,
                 store,
@@ -135,7 +145,7 @@ impl PricingContext {
                 .map(|(time, sigma)| (*time, Recorded::scalar(*sigma)))
                 .collect();
             let rate_model =
-                LgmRateModel::new_piecewise(Recorded::scalar(mean_reversion), schedule, &**curve)
+                LGMRateModel::new_piecewise(Recorded::scalar(mean_reversion), schedule, &**curve)
                     .map_err(qs_err)?;
             market_model.add_curve_model(index.clone(), rate_model);
         }
@@ -162,7 +172,7 @@ fn market_dependencies(
         })
         .collect();
     for (_, model) in assignments {
-        if let ModelConfiguration::Lgm {
+        if let ModelConfiguration::LGM {
             parameter_source: ParameterSource::Calibrated(configuration),
             ..
         }
@@ -197,19 +207,19 @@ fn lgm_configuration(
         ModelConfiguration::HullWhite {
             alpha,
             parameter_source,
-        } => ModelConfiguration::Lgm {
+        } => ModelConfiguration::LGM {
             lambda: *alpha,
             parameter_source: parameter_source.clone(),
         },
         other => other.clone(),
     };
-    let ModelConfiguration::Lgm { lambda, .. } = &configuration else {
-        return Err(crate::common::errors::invalid_value(format!(
+    let ModelConfiguration::LGM { lambda, .. } = &configuration else {
+        return Err(invalid_value(format!(
             "script rate model '{index}' must be Lgm or HullWhite",
         )));
     };
     if !lambda.is_finite() || *lambda < 0.0 {
-        return Err(crate::common::errors::invalid_value(
+        return Err(invalid_value(
             "rate model mean reversion must be finite and non-negative",
         ));
     }

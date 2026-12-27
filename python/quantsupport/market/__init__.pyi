@@ -2036,6 +2036,9 @@ class ForwardMarketConfiguration:
         ``Project`` generates intervening observations from source forwards.
         ``Preserve`` retains source history without intervening observations;
         horizon spots still advance. Defaults to ``Project``.
+    volatility_day_counter : DayCounter or str, optional
+        Required for ``ForwardVariance`` to measure time to expiry and annualize
+        the remaining variance. Omit it for ``ConstantTenor``.
     """
     def __new__(
         cls,
@@ -2043,6 +2046,7 @@ class ForwardMarketConfiguration:
         curve_roll: str = "ImpliedForward",
         volatility_roll: str = "ConstantTenor",
         fixing_roll: str = "Project",
+        volatility_day_counter: DayCounter | str | None = None,
     ) -> Self: ...
     @staticmethod
     def from_dict(value: Mapping[str, Any]) -> ForwardMarketConfiguration:
@@ -2053,6 +2057,8 @@ class ForwardMarketConfiguration:
         value : mapping
             Native configuration fields, including target_date, evolution policies,
             optional per-index overrides, export grids, and dated-quote replacements.
+            A forward variance roll includes its basis, for example
+            ``{"volatility_roll": {"ForwardVariance": "Actual365"}}``.
 
         Returns
         -------

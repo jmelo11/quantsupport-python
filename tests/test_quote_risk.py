@@ -48,7 +48,7 @@ class QuoteRiskTests(unittest.TestCase):
             [curve],
             csa_policy=qs.SingleCurveCSADiscountPolicy("EUR", "ESTR"),
         ) as context:
-            for side, sign in [(qs.Side.LongReceive, 1), (qs.Side.PayShort, -1)]:
+            for side, sign in [(qs.Side.LongReceive, 1), (qs.Side.ShortPay, -1)]:
                 with self.subTest(side=side):
                     trade = qs.Trade(instrument, start, side)
                     result = context.evaluate(
@@ -94,7 +94,7 @@ class QuoteRiskTests(unittest.TestCase):
                     market_index=qs.MarketIndex.SOFR,
                 ),
                 ref,
-                qs.Side.PayShort,
+                qs.Side.ShortPay,
             ),
             qs.Trade(
                 qs.FixedRateBond(

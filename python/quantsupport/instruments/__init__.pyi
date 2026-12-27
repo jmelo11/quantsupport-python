@@ -90,13 +90,13 @@ class Side:
     @staticmethod
     def parse(s: str) -> Side:
         """Parses a side; accepts `"LongReceive"`/`"Long"`/`"Receive"` and
-        `"PayShort"`/`"Pay"`/`"Short"`.
+        `"ShortPay"`/`"Pay"`/`"Short"`.
 
         Parameters
         ----------
         s : str
             Case-insensitive side name or alias: LongReceive, Long, Receive,
-            PayShort, Pay, or Short.
+            ShortPay, Pay, or Short.
 
         Returns
         -------
@@ -106,7 +106,7 @@ class Side:
         ...
 
     def sign(self) -> float:
-        """Cashflow sign: +1 for `LongReceive`, -1 for `PayShort`.
+        """Cashflow sign: +1 for `LongReceive`, -1 for `ShortPay`.
 
         Returns
         -------
@@ -115,7 +115,7 @@ class Side:
         """
         ...
     LongReceive: Final[Side]
-    PayShort: Final[Side]
+    ShortPay: Final[Side]
 
 @final
 class OptionType:
@@ -269,8 +269,9 @@ class LoanRepaymentStructure:
         Returns
         -------
         LoanRepaymentStructure
-            French principal schedule based on the initial amortization rate;
-            subsequent floating-rate changes do not rebuild principal.
+            The initial amortization rate determines contractual principal.
+            At each reset the pricer recalculates projected instalments over
+            the remaining term without modifying the contract.
         """
         ...
 
@@ -362,7 +363,8 @@ class PrepaymentModelConfiguration:
         cpr : float
             Annual conditional prepayment rate as a finite decimal fraction
             in [0, 1], validated by Loan construction. Interval prepayment
-            probability is ``1 - (1 - cpr)**year_fraction``.
+            probability is ``1 - (1 - cpr)**year_fraction``. One full month uses
+            1/12 of a year. Other intervals use the coupon's accrual fraction.
 
         Returns
         -------
@@ -2175,8 +2177,9 @@ class FloatingRateCoupon:
     Parameters
     ----------
     index : MarketIndex or str
-        Index used by the pricer to resolve historical fixings and future forwards;
-        serialized strings use the native index representation.
+        Interest rate index used to resolve fixings and project forwards.
+        A non-rate index raises ``QuantSupportValueError`` even if you supply
+        an explicit accrual day count.
     spread : float, optional
         Finite annual decimal spread added to the index; default 0.0.
     day_counter : DayCounter or str, optional
@@ -2372,7 +2375,8 @@ class OptionEmbeddedCoupon:
             Single-key OptionEmbeddedCoupon-tagged constructor terms, including
             the native payoff tree, as returned by ``to_dict()``. Legacy tagged
             floating terms with cap/floor bounds are accepted when they decode
-            to an option-embedded coupon.
+            to an option-embedded coupon. An explicit ``day_counter`` sets
+            the accrual basis independently of the index convention.
 
         Returns
         -------
@@ -5623,7 +5627,7 @@ class MakeTrade(MakeInstrument[_pricing.Trade]):
             trade_tenor, defaulting to 0D when both inputs are omitted.
         side : Side | str | None
             Direction, defaulting to Side.LongReceive when None. Strings accept
-            LongReceive, Long, Receive, PayShort, Pay, or Short, case-insensitively.
+            LongReceive, Long, Receive, ShortPay, Pay, or Short, case-insensitively.
             Use side, not a negative amount, to reverse a position.
         notional : float | None
             Finite non-negative position amount in the instrument's notional currency.

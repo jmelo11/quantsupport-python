@@ -26,8 +26,8 @@ class TypedCalendarTests(unittest.TestCase):
             (qs.Calendar.Japan, "Japan"),
             (qs.Calendar.Chile, "Chile(SSE)"),
             (
-                qs.Calendar.UnitedStates(market=qs.UnitedStatesMarket.Nyse),
-                "UnitedStates(Nyse)",
+                qs.Calendar.UnitedStates(market=qs.UnitedStatesMarket.NYSE),
+                "UnitedStates(NYSE)",
             ),
             (qs.Calendar.Brazil(market=qs.BrazilMarket.Exchange), "Brazil(Exchange)"),
         ]:
@@ -40,7 +40,7 @@ class TypedCalendarTests(unittest.TestCase):
         with self.assertRaises(qs.QuantSupportError):
             qs.Calendar.JointCalendar(calendars=[calendar])
         with self.assertRaises(TypeError):
-            qs.Calendar.UnitedStates(market="Nyse")
+            qs.Calendar.UnitedStates(market="NYSE")
 
 
 class ScopedScenarioTests(unittest.TestCase):
@@ -89,13 +89,15 @@ class ScopedScenarioTests(unittest.TestCase):
 
     def test_duplicate_quote_identifiers_are_rejected_ignoring_case(self):
         with self.assertRaisesRegex(qs.QuantSupportError, "duplicate quote identifier"):
-            qs.QuoteStore.from_dict({
-                "reference_date": "2026-02-24",
-                "quotes": [
-                    {"identifier": "OIS_USD_SOFR_1Y", "mid": 0.04},
-                    {"identifier": "OIS_USD_sofr_1Y", "mid": 0.05},
-                ],
-            })
+            qs.QuoteStore.from_dict(
+                {
+                    "reference_date": "2026-02-24",
+                    "quotes": [
+                        {"identifier": "OIS_USD_SOFR_1Y", "mid": 0.04},
+                        {"identifier": "OIS_USD_sofr_1Y", "mid": 0.05},
+                    ],
+                }
+            )
 
     def test_shock_constructor_accepts_positional_and_typed_keyword_parameters(self):
         import inspect

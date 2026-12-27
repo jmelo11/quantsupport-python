@@ -78,10 +78,14 @@ time basis, is
    F(t;T_1,T_2)
    = \frac{D(t,T_1)/D(t,T_2)-1}{\tau(T_1,T_2)}.
 
-The same number means a different rate under a different day counter,
-compounding convention, or coupon schedule. Log-linear interpolation of
-discount factors gives a different curve shape from linear interpolation of
-zero rates. Extrapolation is a modeling choice; set it explicitly and record it.
+When a pricer projects an index fixing, it converts the discount-factor
+ratio using the index's day count and compounding convention. The coupon
+then accrues on the basis specified in the contract. For example, an
+ACT/365 curve can supply discount factors for an ACT/360 fixing.
+
+Log-linear interpolation of discount factors gives a different curve shape
+from linear interpolation of zero rates. Set the extrapolation policy
+explicitly and record it with the curve inputs.
 
 The bootstrap uses OIS calibration instruments with compounded overnight
 coupons. The Python ``Swap`` class uses ordinary coupons with one fixing per
@@ -191,6 +195,11 @@ a past fixing that is missing, valuation fails; a zero fixing is not used
 instead. A product's fixing calendar and lag are separate from its payment
 schedule.
 
+For the Chilean overnight index (ICP), use ``Calendar.ChileBanking`` to check
+publication dates. The fixing on 30 December 2026 accrues for five calendar
+days on ACT/360 through 4 January 2027, the next banking day. The exchange
+calendar is available separately as ``Calendar.Chile``.
+
 Supply checked historical fixings. If your source has gaps, fill them with a
 method you have validated before loading them. Python does not offer the
 native ``fill_missing_fixings`` routine, which uses reversed interpolation
@@ -202,10 +211,10 @@ unit of the base currency. For example,
 lookups work directly, inversely, and through a third currency.
 
 Built-in pricers use this store to convert PVs and sensitivities to
-``context.base_currency``, and they include the FX conversion risk.
-``PricingContext.evaluate`` returns these converted results. Cashflow reports
-keep the original payment currencies. If a valuation needs a conversion that
-the store cannot provide, it raises an error.
+``context.base_currency``. When you request sensitivities with
+``trade.evaluate(["Value", "Sensitivities"])``, the report includes FX
+conversion risk. Cashflow reports keep the original payment currencies.
+If the store cannot supply a required conversion, valuation raises an error.
 
 **Discount policies.** Three settings answer different questions:
 
@@ -273,7 +282,8 @@ Read files with Python's ``json.load`` and pass the data to the matching
        curves = qs.CurveConfiguration.from_dict_list(json.load(stream))
 
 In dictionaries, indices with parameters use tagged objects such as
-``{"Equity": "SPX"}``, ``{"Credit": "ACME"}``, or ``{"FxPair": ["EUR", "USD"]}``.
+``{"Equity": "SPX"}``, ``{"Credit": "ACME"}`` or
+``{"FxPair": {"base": "EUR", "quote": "USD"}}``.
 In Python code, prefer the typed factories, such as ``MarketIndex.equity("SPX")``,
 over display labels.
 
@@ -345,15 +355,19 @@ calibration example.
 Forward market contexts
 -----------------------
 
-You can create an ordinary pricing context for a future date from today's
-market. State how the market should move forward::
+To revalue the swap from :doc:`first-valuation` at a future date, specify
+how to advance today's market. Enter the resulting context so that
+``trade.evaluate`` uses the projected market at the horizon.
 
-    assumptions = qs.ForwardMarketConfiguration(
-        "2027-01-05", volatility_roll="ConstantTenor", fixing_roll="Project"
-    )
-    future = context.advance_to(assumptions)
-    with future:
-        result = future.evaluate(trade, requests=["Value", "Sensitivities"])
+.. code-block:: python
+   :name: guide-python-forward-market
+
+   assumptions = qs.ForwardMarketConfiguration(
+       "2027-01-05", volatility_roll="ConstantTenor", fixing_roll="Project"
+   )
+   future = context.advance_to(assumptions)
+   with future:
+       result = trade.evaluate(["Value", "Sensitivities"])
 
 The new context has its own generated quotes, forward FX spots, and projected
 fixings for the dates in between. Its evaluation date is the horizon date. Its
@@ -361,13 +375,26 @@ curves, volatility grids, models, and simulations are built the usual way. If a
 ``Scenario`` is active on the source context, the generated quotes include it.
 A scenario entered on ``future`` shocks the horizon market instead.
 
-Options:
+Use ``curve_roll="ImpliedForward"`` to preserve discount-factor ratios or
+``"ConstantTenor"`` to preserve the shape of the curve by remaining tenor.
+The default ``fixing_roll="Project"`` generates intervening observations.
+Select ``"Preserve"`` to skip intervening fixings. Equity and FX spots
+still advance to the horizon.
 
-- ``curve_roll``: ``ImpliedForward`` or ``ConstantTenor``.
-- ``volatility_roll``: ``ConstantTenor`` or ``ForwardVariance``.
-  ``ForwardVariance`` removes the variance that has elapsed, at the same smile
-  coordinate. It raises an error if a forward variance increment is negative.
-- ``fixing_roll``: ``Project`` or ``Preserve``.
+By default, ``volatility_roll="ConstantTenor"`` keeps volatility quotes at
+their original tenors. To subtract elapsed variance at the same smile
+coordinate, supply the volatility market's day count.
+
+.. code-block:: python
+
+   assumptions = qs.ForwardMarketConfiguration(
+       "2027-01-05", volatility_roll="ForwardVariance",
+       volatility_day_counter=qs.DayCounter.Actual365,
+   )
+
+``ForwardVariance`` uses this basis for both expiries and for annualizing the
+remaining variance. A negative variance increment raises an error. When
+loading a dictionary, set ``"volatility_roll": {"ForwardVariance": "Actual365"}``.
 
 ``from_dict()`` and ``to_dict()`` also give access to per-index overrides,
 replacement quotes for given dates, and export grids.
@@ -376,8 +403,7 @@ assumptions used.
 
 Sensitivities in the future context are with respect to its generated horizon
 inputs. To measure sensitivity to today's inputs, shock the source context and
-create the future context again. FX spots move to the horizon even when
-fixings use ``Preserve``.
+create the future context again.
 
 To replay a future market later, save its fixings with
 ``future.fixings.to_dict()`` next to a saved market snapshot, and load them

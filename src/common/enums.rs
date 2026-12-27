@@ -12,18 +12,17 @@
 // Variant names intentionally mirror the library / ISO conventions.
 #![allow(clippy::upper_case_acronyms, clippy::enum_variant_names)]
 
-use pyo3::prelude::*;
+use pyo3::{pyclass, pymethods, Bound, PyAny, PyResult};
 use quantsupport::prelude::{
     BusinessDayConvention as QsBusinessDayConvention, CapFloorType as QsCapFloorType,
     CapletFloorletType as QsCapletFloorletType, Compounding as QsCompounding,
     Currency as QsCurrency, DateGenerationRule as QsDateGenerationRule, DayCounter as QsDayCounter,
-    EuroOptionType as QsEuroOptionType, Frequency as QsFrequency, FxPair,
+    EuroOptionType as QsEuroOptionType, FXPair, Frequency as QsFrequency,
     Interpolator as QsInterpolator, Level as QsLevel, MarketIndex as QsMarketIndex,
     PaymentStructure as QsPaymentStructure, Request as QsRequest, ScenarioType as QsScenarioType,
     Side as QsSide, SmileType as QsSmileType, TimeUnit as QsTimeUnit,
     VolatilityType as QsVolatilityType,
 };
-
 use quantsupport::time::calendars::{
     australia::Market as QsAustraliaMarket, brazil::Market as QsBrazilMarket,
     canada::Market as QsCanadaMarket, china::Market as QsChinaMarket,
@@ -36,9 +35,13 @@ use crate::common::conversion::{extract_currency, extract_date, qs_err};
 
 /// Defines a Python enum mirroring a fieldless library enum, with
 /// bidirectional (compile-time exhaustive) conversions and a `parse`
-/// constructor.
+/// constructor. Use `PythonName => CoreName` when the pinned core uses a
+/// different spelling for a variant.
 macro_rules! mirror_enum {
     ($(#[$meta:meta])* $name:ident, $qs:ty, $pyname:literal, [$($variant:ident),+ $(,)?]) => {
+        mirror_enum!($(#[$meta])* $name, $qs, $pyname, [$($variant => $variant),+]);
+    };
+    ($(#[$meta:meta])* $name:ident, $qs:ty, $pyname:literal, [$($variant:ident => $core:ident),+ $(,)?]) => {
         $(#[$meta])*
         #[pyclass(module = "quantsupport", name = $pyname, eq, frozen, hash, from_py_object)]
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -49,7 +52,7 @@ macro_rules! mirror_enum {
         impl From<$name> for $qs {
             fn from(v: $name) -> Self {
                 match v {
-                    $($name::$variant => <$qs>::$variant),+
+                    $($name::$variant => <$qs>::$core),+
                 }
             }
         }
@@ -57,7 +60,7 @@ macro_rules! mirror_enum {
         impl From<$qs> for $name {
             fn from(v: $qs) -> Self {
                 match v {
-                    $(<$qs>::$variant => Self::$variant),+
+                    $(<$qs>::$core => Self::$variant),+
                 }
             }
         }
@@ -168,27 +171,23 @@ mirror_enum!(
     Side,
     QsSide,
     "Side",
-    [LongReceive, PayShort]
+    [LongReceive => LongReceive, ShortPay => PayShort]
 );
 
 #[pymethods]
 impl Side {
-    /// Parses a side; accepts `"LongReceive"`/`"Long"`/`"Receive"` and
-    /// `"PayShort"`/`"Pay"`/`"Short"`.
+    /// Parses LongReceive or ShortPay, ignoring case. Long and Receive select
+    /// LongReceive. Short and Pay select ShortPay.
     #[staticmethod]
     pub fn parse(s: &str) -> PyResult<Self> {
-        if ["longreceive", "long", "receive"].contains(&s.to_ascii_lowercase().as_str()) {
-            Ok(Self::LongReceive)
-        } else if ["payshort", "pay", "short"].contains(&s.to_ascii_lowercase().as_str()) {
-            Ok(Self::PayShort)
-        } else {
-            Err(crate::common::errors::invalid_value(format!(
-                "invalid Side '{s}' (expected 'LongReceive' or 'PayShort')"
-            )))
+        match s.to_ascii_lowercase().as_str() {
+            "long" | "receive" => Ok(Self::LongReceive),
+            "short" | "pay" => Ok(Self::ShortPay),
+            _ => Self::from_name(s),
         }
     }
 
-    /// Cashflow sign: +1 for `LongReceive`, -1 for `PayShort`.
+    /// Cashflow multiplier of +1 for `LongReceive` and −1 for `ShortPay`.
     fn sign(&self) -> f64 {
         QsSide::from(*self).sign()
     }
@@ -739,9 +738,9 @@ impl MarketIndex {
     #[staticmethod]
     fn fx_pair(base: &Bound<'_, PyAny>, quote: &Bound<'_, PyAny>) -> PyResult<Self> {
         let pair =
-            FxPair::new(extract_currency(base)?, extract_currency(quote)?).map_err(qs_err)?;
+            FXPair::new(extract_currency(base)?, extract_currency(quote)?).map_err(qs_err)?;
         Ok(Self {
-            inner: QsMarketIndex::FxPair(pair),
+            inner: QsMarketIndex::FXPair(pair),
         })
     }
 
@@ -995,11 +994,11 @@ mirror_enum!(
     [
         Settlement,
         LiborImpact,
-        Nyse,
+        NYSE,
         GovernmentBond,
-        Nerc,
+        NERC,
         FederalReserve,
-        Sofr
+        SOFR
     ]
 );
 mirror_enum!(

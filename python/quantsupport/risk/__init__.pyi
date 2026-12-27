@@ -220,10 +220,10 @@ class Scenario:
 class XvaConfig:
     """XVA engine configuration (models, paths, seed, frequency).
 
-    Credit, funding, and collateral parameters belong to each client's CsaTerms,
-    not this configuration. Load this object through from_dict().
-    Model calibration and engine-level checks occur when PricingContext.run_xva()
-    constructs and runs the engine, not in these deserializing factories.
+    Load the model settings through ``from_dict()`` and specify credit, funding
+    and collateral terms in each client's ``CsaTerms``. The call to
+    ``PricingContext.run_xva()`` validates and calibrates the models using the
+    domestic discount curve's day count for simulation times.
     """
 
     def __repr__(self) -> str: ...
@@ -263,6 +263,10 @@ class XvaConfig:
 @final
 class CsaTerms:
     """Per-client collateral, credit, and funding assumptions for XVA.
+
+    Flat credit and funding spreads use the domestic discount curve's day count.
+    Credit and funding curves use their own conventions. When a spread curve
+    supplements a funding index, each component accrues on its own basis.
 
     Parameters
     ----------

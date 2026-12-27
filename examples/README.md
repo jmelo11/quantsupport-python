@@ -92,8 +92,10 @@ The documentation site displays those saved outputs.
    `Trade` records the position and its direction. Use `Portfolio` to
    report multiple positions together.
 3. **Request results.** Enter `with context:` and call
-   `context.evaluate(trade, requests)`. The context builds market objects
-   as needed. Use curves, surfaces and simulations inside the block.
+   `trade.evaluate(requests)` for one position or
+   `context.evaluate(portfolio, requests)` for the whole book.
+   Use `trade.evaluate()` for the position's value alone. The context builds
+   curves, surfaces and simulations as needed inside the block.
    You can keep the returned numbers and pandas tables after it closes.
 4. **Read the units.** `result.price` is the signed position PV in the
    reporting currency. Bond clean and dirty prices use quotation units,

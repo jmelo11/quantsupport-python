@@ -1,15 +1,16 @@
 //! Timestamped market archive bindings.
 
+use pyo3::{pyclass, pymethods, types::PyAnyMethods, Bound, PyAny, PyResult, Python};
+use quantsupport::prelude::{
+    MarketSnapshot as QsMarketSnapshot, MarketSnapshotStore as QsMarketSnapshotStore, QSError,
+    SnapshotSelectionRule as QsSnapshotSelectionRule, SnapshotSelector as QsSnapshotSelector,
+};
+
 use crate::{
     common::conversion::{extract_level, from_py, qs_err},
     market::stores::{FixingStore, QuoteStore},
     pricing::{collateral::FixedIncomeDiscountPolicy, context::PricingContext},
     time::{datetime::extract_datetime, DateTime},
-};
-use pyo3::prelude::*;
-use quantsupport::prelude::{
-    MarketSnapshot as QsMarketSnapshot, MarketSnapshotStore as QsMarketSnapshotStore,
-    SnapshotSelectionRule as QsSnapshotSelectionRule, SnapshotSelector as QsSnapshotSelector,
 };
 
 /// Timestamp matching policy. Previous never selects a later observation.
@@ -173,7 +174,7 @@ impl MarketSnapshotStore {
     #[new]
     fn new() -> Self {
         Self {
-            inner: QsMarketSnapshotStore::new(),
+            inner: QsMarketSnapshotStore::default(),
         }
     }
 
@@ -226,9 +227,8 @@ impl MarketSnapshotStore {
     /// Save all market observations and configurations, excluding runtime AD data.
     fn to_json(&self, path: &str) -> PyResult<()> {
         let json = serde_json::to_string_pretty(&self.inner).map_err(qs_err)?;
-        std::fs::write(path, json).map_err(|error| {
-            crate::common::errors::native(&quantsupport::utils::errors::QSError::IoErr(error))
-        })
+        std::fs::write(path, json)
+            .map_err(|error| crate::common::errors::native(&QSError::IOErr(error)))
     }
 
     /// Load a snapshots dictionary or legacy list, rejecting duplicate timestamps.

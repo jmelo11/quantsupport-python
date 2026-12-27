@@ -1,15 +1,16 @@
 //! Deliverable and non-deliverable FX forwards and European FX options.
 
+use pyo3::{pyclass, pymethods, Bound, PyAny, PyClassInitializer, PyResult, Python};
+use quantsupport::prelude::{
+    Currency, Date, DayCounter, EuroOptionType, FXEuropeanOptionTrade, FXForwardTrade, FXPair,
+    MakeFXEuropeanOption, MakeFXForward, MakeInstrument,
+};
+
 use crate::{
     common::conversion::{
         extract_currency, extract_date, extract_day_counter, extract_option_type, qs_err,
     },
     pricing::extension::{Instrument, Trade},
-};
-use pyo3::prelude::*;
-use quantsupport::prelude::{
-    Currency, Date, DayCounter, EuroOptionType, FxEuropeanOptionTrade, FxForwardTrade, FxPair,
-    MakeFxEuropeanOption, MakeFxForward, MakeInstrument,
 };
 
 /// A deliverable or non-deliverable FX forward.
@@ -29,8 +30,8 @@ pub struct FxForwardPy {
 
 impl FxForwardPy {
     /// Builds the trade for pricing.
-    pub fn build_trade(&self, position: &Trade) -> PyResult<FxForwardTrade> {
-        let mut mk = MakeFxForward::default()
+    pub fn build_trade(&self, position: &Trade) -> PyResult<FXForwardTrade> {
+        let mut mk = MakeFXForward::default()
             .with_identifier(self.identifier.clone())
             .with_delivery_date(self.delivery_date)
             .with_base_currency(self.base_currency)
@@ -49,7 +50,7 @@ impl FxForwardPy {
             _ => mk.as_deliverable(),
         };
         let instrument = mk.build().map_err(qs_err)?;
-        Ok(FxForwardTrade::new(
+        Ok(FXForwardTrade::new(
             instrument,
             position.trade_date()?,
             position.notional().unwrap_or(1.0),
@@ -157,9 +158,9 @@ pub struct FxOptionPy {
 
 impl FxOptionPy {
     /// Builds the trade for pricing.
-    pub fn build_trade(&self, position: &Trade) -> PyResult<FxEuropeanOptionTrade> {
-        let pair = FxPair::new(self.base_currency, self.quote_currency).map_err(qs_err)?;
-        let instrument = MakeFxEuropeanOption::default()
+    pub fn build_trade(&self, position: &Trade) -> PyResult<FXEuropeanOptionTrade> {
+        let pair = FXPair::new(self.base_currency, self.quote_currency).map_err(qs_err)?;
+        let instrument = MakeFXEuropeanOption::default()
             .with_pair(pair)
             .with_identifier(self.identifier.clone())
             .with_expiry_date(self.expiry_date)
@@ -169,7 +170,7 @@ impl FxOptionPy {
             .with_quote_currency(self.quote_currency)
             .build()
             .map_err(qs_err)?;
-        Ok(FxEuropeanOptionTrade::new(
+        Ok(FXEuropeanOptionTrade::new(
             instrument,
             position.trade_date()?,
             position.notional().unwrap_or(1.0),

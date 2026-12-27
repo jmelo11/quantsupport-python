@@ -1,16 +1,17 @@
 //! Single-name credit default swaps.
 
+use pyo3::{pyclass, pymethods, Bound, PyAny, PyClassInitializer, PyResult, Python};
+use quantsupport::prelude::{
+    CDSTrade, CreditDefaultSwap as QsCreditDefaultSwap, Currency, Date, DayCounter, Frequency,
+    MarketIndex,
+};
+
 use crate::{
     common::conversion::{
         extract_currency, extract_date, extract_day_counter, extract_frequency,
         extract_market_index, qs_err,
     },
     pricing::extension::{Instrument, Trade},
-};
-use pyo3::prelude::*;
-use quantsupport::prelude::{
-    CdsTrade, CreditDefaultSwap as QsCreditDefaultSwap, Currency, Date, DayCounter, Frequency,
-    MarketIndex,
 };
 
 /// A single-name credit default swap.
@@ -31,7 +32,7 @@ pub struct CreditDefaultSwapPy {
 
 impl CreditDefaultSwapPy {
     /// Builds the trade for pricing.
-    pub fn build_trade(&self, position: &Trade) -> PyResult<CdsTrade> {
+    pub fn build_trade(&self, position: &Trade) -> PyResult<CDSTrade> {
         let instrument = QsCreditDefaultSwap::new(
             self.identifier.clone(),
             self.credit_index.clone(),
@@ -45,7 +46,7 @@ impl CreditDefaultSwapPy {
             self.day_counter,
         )
         .map_err(qs_err)?;
-        Ok(CdsTrade::new(
+        Ok(CDSTrade::new(
             instrument,
             position.trade_date()?,
             position.notional().unwrap_or(1.0),

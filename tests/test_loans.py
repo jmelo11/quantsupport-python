@@ -181,7 +181,7 @@ class LoanWorkflowTests(unittest.TestCase):
         terms = instrument.to_dict()
         trade = qs.Trade(instrument, REFERENCE)
         opposite_half = qs.Trade(
-            instrument, REFERENCE, qs.Side.PayShort, notional=50_000
+            instrument, REFERENCE, qs.Side.ShortPay, notional=50_000
         )
         context = build_pricing_context()
         context.pricer_configurations = [
@@ -431,7 +431,7 @@ class LoanWorkflowTests(unittest.TestCase):
                 for row in result.cashflows.itertuples(index=False)
             )
             self.assertAlmostEqual(result.price, expected, places=7)
-            short = ctx.evaluate(qs.Trade(instrument, REFERENCE, qs.Side.PayShort))
+            short = ctx.evaluate(qs.Trade(instrument, REFERENCE, qs.Side.ShortPay))
             self.assertAlmostEqual(short.price, -result.price, places=7)
             with self.assertRaisesRegex(qs.QuantSupportError, "bounded"):
                 evaluate_loan_trade(instrument, ctx, ["FairRate"])
@@ -551,7 +551,7 @@ class LoanWorkflowTests(unittest.TestCase):
                 places=7,
             )
             short = ctx.evaluate(
-                qs.Trade(instrument, REFERENCE, qs.Side.PayShort),
+                qs.Trade(instrument, REFERENCE, qs.Side.ShortPay),
                 ["Value", "Cashflows"],
             )
             self.assertAlmostEqual(short.price, -result.price, places=7)

@@ -8,8 +8,8 @@ import unittest
 from pathlib import Path
 
 import quantsupport as qs
-from quantsupport import time
 from market_fixtures import zero_rate_quotes
+from quantsupport import time
 
 REFERENCE = qs.Date(2026, 2, 24)
 NOTIONAL = 1_000_000.0
@@ -273,7 +273,7 @@ class BasisSwapTests(unittest.TestCase):
                 context.evaluate(
                     qs.Trade(swap, REFERENCE, side), ["Value", "Sensitivities"]
                 )
-                for side in (qs.Side.LongReceive, qs.Side.PayShort)
+                for side in (qs.Side.LongReceive, qs.Side.ShortPay)
             ]
         self.assertGreater(long.price, 0)
         self.assertAlmostEqual(short.price, -long.price, delta=1e-7)
@@ -301,18 +301,27 @@ class RateOptionTests(unittest.TestCase):
 
     def cap(self, day_counter=None):
         return qs.CapFloor(
-            "CAP", self.start, self.end, 0.04, NOTIONAL, "USD", "SOFR", "Cap",
+            "CAP",
+            self.start,
+            self.end,
+            0.04,
+            NOTIONAL,
+            "USD",
+            "SOFR",
+            "Cap",
             day_counter=day_counter,
         )
 
     @staticmethod
     def hull_white(family, parameter_source, index="SOFR"):
         model = {"HullWhite": {"alpha": 0.1, "parameter_source": parameter_source}}
-        return qs.PricerConfiguration.from_dict({
-            "instrument_type": family,
-            "pricer": "HullWhiteClosedForm",
-            "models": [{"market_index": index, "model": model}],
-        })
+        return qs.PricerConfiguration.from_dict(
+            {
+                "instrument_type": family,
+                "pricer": "HullWhiteClosedForm",
+                "models": [{"market_index": index, "model": model}],
+            }
+        )
 
     def assert_offsetting_positions(self, bought, sold):
         self.assertGreater(bought.price, 0.0)
@@ -332,9 +341,12 @@ class RateOptionTests(unittest.TestCase):
             self.assertGreater(default_price, 0.0)
         context.pricer_configurations = [
             self.hull_white("CapFloor", {"Fixed": {"sigma": 0.0}}),
-            qs.PricerConfiguration.from_dict({
-                "instrument_type": "CapletFloorlet", "pricer": "BlackClosedForm",
-            }),
+            qs.PricerConfiguration.from_dict(
+                {
+                    "instrument_type": "CapletFloorlet",
+                    "pricer": "BlackClosedForm",
+                }
+            ),
         ]
         with context:
             # At zero volatility the out-of-the-money cap has no time value.
@@ -350,7 +362,7 @@ class RateOptionTests(unittest.TestCase):
         ]
         cap = qs.Trade(self.cap(), REFERENCE)
         caplet = qs.Trade(
-            self.optionlet("Caplet"), REFERENCE, qs.Side.PayShort, notional=NOTIONAL
+            self.optionlet("Caplet"), REFERENCE, qs.Side.ShortPay, notional=NOTIONAL
         )
         with context:
             bought = context.evaluate(cap, ["Value", "Sensitivities"])
@@ -360,13 +372,18 @@ class RateOptionTests(unittest.TestCase):
             self.assertGreater(curve_risk["ZeroRate_USD_SOFR_2Y"], 0.0)
 
     def test_unsupported_cap_configurations_do_not_fall_back_to_black(self):
-        calibrated = {"Calibrated": {
-            "source": {"Surface": {"market_index": "SOFR"}},
-            "calibration_basket": {"strike": "Atm"},
-        }}
-        monte_carlo = qs.PricerConfiguration.from_dict({
-            "instrument_type": "CapFloor", "pricer": "BlackMonteCarlo",
-        })
+        calibrated = {
+            "Calibrated": {
+                "source": {"Surface": {"market_index": "SOFR"}},
+                "calibration_basket": {"strike": "Atm"},
+            }
+        }
+        monte_carlo = qs.PricerConfiguration.from_dict(
+            {
+                "instrument_type": "CapFloor",
+                "pricer": "BlackMonteCarlo",
+            }
+        )
         other_index = self.hull_white("CapFloor", {"Fixed": {"sigma": 0.01}}, "ESTR")
         for configuration, message in (
             (other_index, "fixed sigma for SOFR"),
@@ -376,7 +393,10 @@ class RateOptionTests(unittest.TestCase):
             with self.subTest(configuration=configuration):
                 context = option_market()
                 context.pricer_configurations = [configuration]
-                with context, self.assertRaisesRegex(qs.QuantSupportValueError, message):
+                with (
+                    context,
+                    self.assertRaisesRegex(qs.QuantSupportValueError, message),
+                ):
                     context.evaluate(qs.Trade(self.cap(), REFERENCE))
 
     def test_cap_floor_parity_uses_index_rate_and_contractual_accrual(self):
@@ -410,7 +430,7 @@ class RateOptionTests(unittest.TestCase):
     def test_short_caplet_reverses_price_and_quote_risk(self):
         option = self.optionlet("Caplet", qs.DayCounter.Actual365)
         long = qs.Trade(option, REFERENCE, notional=NOTIONAL)
-        short = qs.Trade(option, REFERENCE, qs.Side.PayShort, notional=NOTIONAL)
+        short = qs.Trade(option, REFERENCE, qs.Side.ShortPay, notional=NOTIONAL)
         requests = [qs.Request.Sensitivities, qs.Request.Value]
         with option_market() as context:
             bought = context.evaluate(long, requests)
@@ -504,7 +524,7 @@ class FxSettlementTests(unittest.TestCase):
                             settlement_currency=currency,
                         )
                         trade = qs.Trade(
-                            ndf, REFERENCE - "1M", qs.Side.PayShort, notional=NOTIONAL
+                            ndf, REFERENCE - "1M", qs.Side.ShortPay, notional=NOTIONAL
                         )
                         result = context.evaluate(trade, ["Value", "FairRate"])
                         self.assertAlmostEqual(result.fair_rate, fixing)

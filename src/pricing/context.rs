@@ -9,6 +9,24 @@
 mod dispatch;
 mod script;
 
+use std::{borrow::Cow, collections::HashMap};
+
+use pyo3::{
+    pyclass, pymethods,
+    types::{PyAnyMethods, PyType},
+    Bound, IntoPyObject, Py, PyAny, PyClassInitializer, PyRef, PyResult, Python,
+};
+use quantsupport::{
+    prelude::{
+        ConstructedElementRequest, ConstructedElementStore,
+        EvaluationResults as QsEvaluationResults, FixedIncomeDiscountPolicy, Level, MarketData,
+        MarketDataProvider, MarketDataRequest, PortfolioPricer, Pricer,
+        PricingContext as QsPricingContext, QSError, QuoteSelector, QuoteStore as QsQuoteStore,
+        Recording, Request as QsRequest, RiskContext as QsRiskContext, XVAEngine,
+    },
+    utils::errors::Result as QsResult,
+};
+
 use crate::{
     common::conversion::{extract_level, extract_market_index, extract_requests, qs_err},
     instruments::{products::RateFuturesPy, scripting::ScriptedProduct},
@@ -34,18 +52,6 @@ use crate::{
     time::Date,
     xva::{NettingSet, XvaConfig, XvaResult},
 };
-use pyo3::{prelude::*, types::PyType};
-use quantsupport::{
-    prelude::{
-        ConstructedElementRequest, ConstructedElementStore,
-        EvaluationResults as QsEvaluationResults, FixedIncomeDiscountPolicy, Level, MarketData,
-        MarketDataProvider, MarketDataRequest, PortfolioPricer, Pricer,
-        PricingContext as QsPricingContext, QSError, QuoteSelector, QuoteStore as QsQuoteStore,
-        Recording, Request as QsRequest, RiskContext as QsRiskContext, XvaEngine,
-    },
-    utils::errors::Result as QsResult,
-};
-use std::{borrow::Cow, collections::HashMap};
 
 /// Market inputs and policies used to value trades.
 ///
@@ -1062,20 +1068,17 @@ impl PricingContext {
                     netting_set.name()
                 )));
             }
-            sets.insert(
-                netting_set.name().to_string(),
-                netting_set.build(py, &market)?,
-            );
+            sets.insert(netting_set.name().to_string(), netting_set.build(py)?);
         }
 
         let mut engine =
-            XvaEngine::with_market_provider(&self.inner, &market, config.inner).map_err(qs_err)?;
+            XVAEngine::with_market_provider(&self.inner, &market, config.inner).map_err(qs_err)?;
         let (result, cs01) = if include_cs01 {
             engine.run_with_cs01(&mut sets).map_err(qs_err)?
         } else {
             (engine.run(&mut sets).map_err(qs_err)?, Vec::new())
         };
-        Ok(XvaResult::from_qs(result, cs01))
+        Ok(XvaResult::from_qs(&result, cs01))
     }
 }
 

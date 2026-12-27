@@ -1,7 +1,13 @@
 //! One structured error boundary shared by every Python domain.
 
-use pyo3::prelude::*;
-use pyo3::types::PyDict;
+use pyo3::{
+    pyclass, pymethods,
+    types::{
+        PyAnyMethods, PyDict, PyDictMethods, PyModule, PyModuleMethods, PyStringMethods,
+        PyTypeMethods,
+    },
+    Bound, Py, PyAny, PyErr, PyResult, Python,
+};
 use quantsupport::utils::errors::QSError;
 
 /// Keep the original allocation function while guarding Python argument extraction.
@@ -124,7 +130,7 @@ pub fn native(error: &QSError) -> PyErr {
             let _ = value.setattr("expected", expected);
             let _ = value.setattr("actual", actual);
         }
-        if let QSError::IoErr(cause) = root {
+        if let QSError::IOErr(cause) = root {
             result.set_cause(
                 py,
                 Some(pyo3::exceptions::PyOSError::new_err(cause.to_string())),

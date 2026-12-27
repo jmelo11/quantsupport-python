@@ -3,10 +3,12 @@
 //! JSON-compatible Python objects (dicts, lists, strings) are converted into
 //! Rust types through their serde implementations via `pythonize`.
 
-use crate::common::errors;
 use pyo3::{
-    prelude::*,
-    types::{PyDict, PyList, PyTuple},
+    types::{
+        PyAnyMethods, PyDict, PyDictMethods, PyList, PyListMethods, PyTuple, PyTupleMethods,
+        PyTypeMethods,
+    },
+    Bound, IntoPyObject, PyAny, PyErr, PyResult, Python,
 };
 use quantsupport::{
     prelude::{
@@ -17,6 +19,8 @@ use quantsupport::{
     utils::errors::QSError,
 };
 use serde::de::DeserializeOwned;
+
+use crate::common::errors;
 
 /// Maps any library error into the Python `QuantSupportError` exception.
 pub fn qs_err<E: std::fmt::Display + 'static>(e: E) -> PyErr {
@@ -324,7 +328,7 @@ pub fn extract_strike(obj: &Bound<'_, PyAny>) -> PyResult<Strike> {
     }
     if let Ok(s) = obj.extract::<String>() {
         if s.eq_ignore_ascii_case("atm") {
-            return Ok(Strike::Atm);
+            return Ok(Strike::ATM);
         }
     }
     if obj.is_instance_of::<PyDict>() {

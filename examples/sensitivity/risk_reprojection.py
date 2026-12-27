@@ -71,7 +71,7 @@ def main():
     requests = [qs.Request.Value, qs.Request.Sensitivities]
 
     with context:
-        deposit_result = context.evaluate(trade, requests)
+        deposit_result = trade.evaluate(requests)
         views = [
             ("Reprojected OIS quote risk", ois_risk(context)),
             ("Post-bootstrap zero-rate risk", zero_rate_risk(context)),
@@ -83,7 +83,7 @@ def main():
     # `with context:` block has ended.
     for label, view in views:
         with view:
-            result = view.evaluate(trade, requests)
+            result = trade.evaluate(requests)
             implied_rates = dict(zip(view.target_labels, view.target_values))
         report(label, result, implied_rates)
 

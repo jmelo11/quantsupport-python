@@ -8,6 +8,27 @@ from test_loans import build_loan_contract, build_pricing_context, evaluate_loan
 
 
 class NativeCouponTests(unittest.TestCase):
+    def test_floating_coupons_require_a_rate_index_even_with_an_accrual_basis(self):
+        with self.assertRaises(qs.QuantSupportValueError) as error:
+            qs.FloatingRateCoupon(qs.MarketIndex.equity("SPX"), day_counter="Actual365")
+        self.assertEqual(error.exception.native_type, "InvalidValueErr")
+        with self.assertRaises(qs.QuantSupportValueError) as error:
+            build_loan_contract(coupons=[{"Floating": {"index": "VIX", "cap": 0.05}}])
+        self.assertEqual(error.exception.native_type, "InvalidValueErr")
+        self.assertEqual(error.exception.path, "coupons[0]")
+
+    def test_legacy_floating_bounds_preserve_the_contract_day_count(self):
+        for cap, kind in [
+            (None, qs.FloatingRateCoupon),
+            (0.05, qs.OptionEmbeddedCoupon),
+        ]:
+            with self.subTest(cap=cap):
+                terms = {"index": "SOFR", "cap": cap, "day_counter": "Actual365"}
+                coupon = kind.from_dict({"Floating": terms})
+                self.assertEqual(coupon.day_counter, qs.DayCounter.Actual365)
+                restored = kind.from_dict(coupon.to_dict())
+                self.assertEqual(restored.day_counter, qs.DayCounter.Actual365)
+
     def test_implied_rate_recovers_both_sides_of_the_compounding_threshold(self):
         start = qs.Date(2026, 2, 24)
         for convention in [

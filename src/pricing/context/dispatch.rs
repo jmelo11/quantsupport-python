@@ -1,5 +1,25 @@
 //! Map a Python position to its native pricer, preserving the active market view.
 
+use pyo3::{
+    types::{PyAnyMethods, PyTypeMethods},
+    Bound, PyAny, PyRef, PyResult, Python,
+};
+use quantsupport::{
+    prelude::{
+        BackwardFourierEvolutionBondPricer, BlackEuropeanOptionPricer, BlackMCEuropeanOptionPricer,
+        BondPricer, CDSPricer, ClosedFormBlackCapPricer, ClosedFormBlackCapletPricer,
+        ClosedFormHullWhiteSwaptionPricer, DiscountPolicy, DiscountedCashflowPricer,
+        EquityForwardPricer, EvaluationResults, FXEuropeanOptionPricer, FXForwardPricer,
+        InstrumentType, LoanPricer, MarketDataProvider, MarketIndex, ModelConfiguration,
+        ParameterSource, Pricer, PricerImplementation, QSError, RateFuturesPricer, Recording,
+        Request, TreeBasedBondPricer,
+    },
+    pricers::rates::{
+        closedformhullwhitecapletpricer::ClosedFormHullWhiteCapletPricer,
+        closedformhullwhitecappricer::ClosedFormHullWhiteCapPricer,
+    },
+};
+
 use super::PricingContext;
 use crate::{
     common::{conversion::qs_err, errors::invalid_value},
@@ -13,22 +33,6 @@ use crate::{
         },
     },
     pricing::extension::Trade,
-};
-use pyo3::prelude::*;
-use quantsupport::{
-    prelude::{
-        BackwardFourierEvolutionBondPricer, BlackEuropeanOptionPricer, BlackMCEuropeanOptionPricer,
-        BondPricer, CdsPricer, ClosedFormBlackCapPricer, ClosedFormBlackCapletPricer,
-        ClosedFormHullWhiteSwaptionPricer, DiscountPolicy, DiscountedCashflowPricer,
-        EquityForwardPricer, EvaluationResults, FxEuropeanOptionPricer, FxForwardPricer,
-        InstrumentType, LoanPricer, MarketDataProvider, MarketIndex, ModelConfiguration,
-        ParameterSource, Pricer, PricerImplementation, QSError, RateFuturesPricer, Recording,
-        Request, TreeBasedBondPricer,
-    },
-    pricers::rates::{
-        closedformhullwhitecapletpricer::ClosedFormHullWhiteCapletPricer,
-        closedformhullwhitecappricer::ClosedFormHullWhiteCapPricer,
-    },
 };
 
 impl PricingContext {
@@ -74,7 +78,7 @@ impl<Market: MarketDataProvider> NativePricing<'_, Market> {
             return Ok(result);
         }
         if let Ok(forward) = instrument.extract::<PyRef<'_, FxForwardPy>>() {
-            return self.price_with_csa(FxForwardPricer::new(), &forward.build_trade(position)?);
+            return self.price_with_csa(FXForwardPricer::new(), &forward.build_trade(position)?);
         }
         if let Ok(option) = instrument.extract::<PyRef<'_, FxOptionPy>>() {
             return self.fx_option(position, &option);
@@ -87,7 +91,7 @@ impl<Market: MarketDataProvider> NativePricing<'_, Market> {
             return self.equity_option(position, &option);
         }
         if let Ok(cds) = instrument.extract::<PyRef<'_, CreditDefaultSwapPy>>() {
-            return self.price_with_csa(CdsPricer::new(), &cds.build_trade(position)?);
+            return self.price_with_csa(CDSPricer::new(), &cds.build_trade(position)?);
         }
         if let Ok(swaption) = instrument.extract::<PyRef<'_, EuropeanSwaption>>() {
             return self.swaption(position, &swaption);
@@ -203,7 +207,7 @@ impl<Market: MarketDataProvider> NativePricing<'_, Market> {
             .context
             .inner
             .pricer_configuration(InstrumentType::Loan)
-            .map_or_else(|| Ok(LoanPricer::new()), LoanPricer::from_configuration)
+            .map_or_else(|| Ok(LoanPricer::default()), LoanPricer::from_configuration)
             .map_err(qs_err)?;
         self.price_with_policy(pricer, &trade, self.context.build_loan_discount_policy())
     }
@@ -240,7 +244,7 @@ impl<Market: MarketDataProvider> NativePricing<'_, Market> {
         if let Some(configuration) = self
             .context
             .inner
-            .pricer_configuration(InstrumentType::FxEuropeanOption)
+            .pricer_configuration(InstrumentType::FXEuropeanOption)
         {
             if !matches!(
                 configuration.pricer(),
@@ -253,7 +257,7 @@ impl<Market: MarketDataProvider> NativePricing<'_, Market> {
             }
         }
         self.price_with_csa(
-            FxEuropeanOptionPricer::new(),
+            FXEuropeanOptionPricer::new(),
             &option.build_trade(position)?,
         )
     }
@@ -329,7 +333,7 @@ impl<Market: MarketDataProvider> NativePricing<'_, Market> {
                         "{family:?} requires a HullWhite model with fixed sigma for {index}"
                     )));
                 };
-                self.price_with_csa(hull_white(*alpha, parameters.sigma), trade)
+                self.price_with_csa(hull_white(*alpha, parameters.sigma()), trade)
             }
             other => Err(invalid_value(format!(
                 "{family:?} requires BlackClosedForm or HullWhiteClosedForm, got {other:?}"

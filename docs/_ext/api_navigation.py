@@ -110,10 +110,11 @@ def generate_python_navigation(app):
                     ("TARGET", "Calendar.TARGET"),
                     ("UnitedKingdom", "Calendar.UnitedKingdom"),
                     ("Japan", "Calendar.Japan"),
-                    ("Chile", "Calendar.Chile"),
+                    ("Chile(SSE)", "Calendar.Chile"),
+                    ("Chile(Banking)", "Calendar.ChileBanking"),
                     (
                         "UnitedStates",
-                        "Calendar.UnitedStates(market=UnitedStatesMarket.Sofr)",
+                        "Calendar.UnitedStates(market=UnitedStatesMarket.SOFR)",
                     ),
                     ("Brazil", "Calendar.Brazil(market=BrazilMarket.Settlement)"),
                     (

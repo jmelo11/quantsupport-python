@@ -103,14 +103,15 @@ scenario = qs.Scenario(shocks=[
     qs.Shock(target="SOFR", value=0.0001, shock_type=qs.ScenarioType.Absolute),
 ])
 with context, scenario:
-    stressed = position.evaluate([qs.Request.Value])
+    stressed = position.evaluate()
 ```
 
 The base inputs are not changed. Nested scenarios apply in the order they are
 entered. Only the affected objects that a calculation needs are rebuilt.
 
 To value a position against a past market, select a complete snapshot from a
-market archive:
+market archive. Inside the historical context, `position.evaluate()` uses
+the selected snapshot's quotes and valuation date.
 
 ```python
 archive = qs.MarketSnapshotStore()
@@ -124,7 +125,7 @@ selector = qs.SnapshotSelector(
 )
 with archive.pricing_context(selector) as historical:
     print(historical.snapshot_timestamp, historical.evaluation_date)
-    print(historical.evaluate(position, [qs.Request.Value]).price)
+    print(position.evaluate().price)
 ```
 
 The time the snapshot was recorded and the market's valuation date are

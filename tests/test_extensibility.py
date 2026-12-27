@@ -71,7 +71,7 @@ class ExtensionTests(unittest.TestCase):
         context = self.make_context()
         context.register_pricer(CouponTrade, CouponPricer())
         instrument = Coupon("COUPON", 125.0)
-        trade = CouponTrade(instrument, "2025-01-02", qs.Side.PayShort)
+        trade = CouponTrade(instrument, "2025-01-02", qs.Side.ShortPay)
 
         with context:
             result = context.evaluate(
@@ -118,7 +118,7 @@ class ExtensionTests(unittest.TestCase):
 
         context = self.make_context()
         context.register_pricer(CouponTrade, CustomPricer())
-        trade = CouponTrade(Coupon("CUSTOM", 125.0), "2025-01-02", qs.Side.PayShort)
+        trade = CouponTrade(Coupon("CUSTOM", 125.0), "2025-01-02", qs.Side.ShortPay)
         requests = [
             qs.Request.Value,
             qs.Request.FairRate(1),

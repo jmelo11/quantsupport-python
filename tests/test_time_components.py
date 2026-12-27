@@ -39,6 +39,7 @@ class TimeComponentTests(unittest.TestCase):
             "UnitedKingdom": "UnitedKingdom(Settlement)",
             "Japan": "Japan",
             "Chile": "Chile(SSE)",
+            "ChileBanking": "Chile(Banking)",
             "Colombia": "Colombia(BVC)",
         }
         for attribute, name in fixed.items():
@@ -48,11 +49,11 @@ class TimeComponentTests(unittest.TestCase):
         for market in (
             "Settlement",
             "LiborImpact",
-            "Nyse",
+            "NYSE",
             "GovernmentBond",
-            "Nerc",
+            "NERC",
             "FederalReserve",
-            "Sofr",
+            "SOFR",
         ):
             calendar = qs.Calendar.UnitedStates(
                 market=getattr(qs.UnitedStatesMarket, market)
@@ -61,7 +62,7 @@ class TimeComponentTests(unittest.TestCase):
         for market in ("Settlement", "Exchange"):
             calendar = qs.Calendar.Brazil(market=getattr(qs.BrazilMarket, market))
             self.assertEqual(calendar.name(), f"Brazil({market})")
-        self.assertEqual(qs.Calendar.UnitedStates().name(), "UnitedStates(Sofr)")
+        self.assertEqual(qs.Calendar.UnitedStates().name(), "UnitedStates(SOFR)")
         self.assertEqual(qs.Calendar.Brazil().name(), "Brazil(Settlement)")
 
     def test_override_isolation_and_copied_sorted_lists(self):

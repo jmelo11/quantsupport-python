@@ -694,11 +694,11 @@ class UnitedStatesMarket:
 
     Settlement: Final[UnitedStatesMarket]
     LiborImpact: Final[UnitedStatesMarket]
-    Nyse: Final[UnitedStatesMarket]
+    NYSE: Final[UnitedStatesMarket]
     GovernmentBond: Final[UnitedStatesMarket]
-    Nerc: Final[UnitedStatesMarket]
+    NERC: Final[UnitedStatesMarket]
     FederalReserve: Final[UnitedStatesMarket]
-    Sofr: Final[UnitedStatesMarket]
+    SOFR: Final[UnitedStatesMarket]
 
     @staticmethod
     def parse(s: str) -> UnitedStatesMarket:
@@ -708,7 +708,7 @@ class UnitedStatesMarket:
         ----------
         s : str
             Case-insensitive member name: ``Settlement``, ``LiborImpact``,
-            ``Nyse``, ``GovernmentBond``, ``Nerc``, ``FederalReserve``, or ``Sofr``.
+            ``NYSE``, ``GovernmentBond``, ``NERC``, ``FederalReserve``, or ``SOFR``.
 
         Returns
         -------
@@ -1177,7 +1177,8 @@ class Calendar:
     Fixed calendars are available as typed attributes, including ``TARGET``,
     ``WeekendsOnly``, and ``NullCalendar``. Country and regional calendar factories
     take typed market selectors; joint calendars combine existing calendars.
-    The string constructor accepts exact native calendar names.
+    Use ``ChileBanking`` for ICP observations and ``Chile`` for the Santiago
+    Stock Exchange. The string constructor accepts native calendar names.
     Holiday overrides return independent calendars and never mutate shared
     class attributes or calendars previously supplied to schedules or joints.
     """
@@ -1193,6 +1194,7 @@ class Calendar:
     UnitedKingdom: Final[Calendar]
     Japan: Final[Calendar]
     Chile: Final[Calendar]
+    ChileBanking: Final[Calendar]
     Colombia: Final[Calendar]
 
     @staticmethod
@@ -1277,7 +1279,7 @@ class Calendar:
         Parameters
         ----------
         market : UnitedStatesMarket or None, optional
-            Typed holiday-market selector. Omitted or ``None`` uses ``Sofr``;
+            Typed holiday-market selector. Omitted or ``None`` uses ``SOFR``;
             strings are not accepted by this factory.
 
         Returns
@@ -1333,10 +1335,10 @@ class Calendar:
         Parameters
         ----------
         name : str
-            Case-sensitive native name: ``NullCalendar``, ``WeekendsOnly``,
+            Native calendar names include ``NullCalendar``, ``WeekendsOnly``,
             ``TARGET``, ``Japan``, ``UnitedKingdom(Settlement)``, ``Chile(SSE)``,
-            ``Colombia(BVC)``,
-            ``UnitedStates(Sofr)`` (or another supported United States market),
+            ``Chile(Banking)``, ``Colombia(BVC)``,
+            ``UnitedStates(SOFR)`` (or another supported United States market),
             ``Brazil(Settlement)``, or ``Brazil(Exchange)``. Joint names use
             ``JointCalendar(JoinHolidays,TARGET,Japan)`` or the
             ``JoinBusinessDays`` rule and may contain nested joint calendars.

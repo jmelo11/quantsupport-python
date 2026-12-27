@@ -219,7 +219,7 @@ class CreditCurveConfigurationTests(unittest.TestCase):
             "USD",
             "SOFR",
         )
-        trade = qs.Trade(swap, self.reference_date, qs.Side.PayShort)
+        trade = qs.Trade(swap, self.reference_date, qs.Side.ShortPay)
         csa = qs.CsaTerms("SOFR", "USD", 0.01, 0.4, credit_index={"Credit": "CLIENT-A"})
         return qs.NettingSet("CLIENT-A", [trade], csa)
 
@@ -253,6 +253,51 @@ class CreditCurveConfigurationTests(unittest.TestCase):
             with qs.Scenario([shock]):
                 values.append(self.cva(context.run_xva(config, [netting_set])))
         return (values[0] - values[1]) / (2 * bump)
+
+    def test_xva_flat_spreads_accrue_on_the_system_curve_day_count(self):
+        quotes = qs.QuoteStore.from_dict(
+            {
+                "reference_date": self.reference_date,
+                "quotes": [
+                    {"identifier": f"DiscountFactor_USD_SOFR_{tenor}", "mid": 1.0}
+                    for tenor in ("1Y", "2Y")
+                ],
+            }
+        )
+        principal = 100_000.0
+        deposit = qs.FixedRateDeposit(
+            "DEPOSIT", self.reference_date, "2028-02-24", principal, 0.0, "USD", "SOFR"
+        )
+        trade = qs.Trade(deposit, self.reference_date)
+        recovery = 0.4
+        credit_spread = 0.012
+        funding_spread = 0.005
+        terms = qs.CsaTerms("SOFR", "USD", credit_spread, recovery, funding_spread)
+        agreement = qs.NettingSet("CLIENT-A", [trade], terms)
+        config = self.xva_config({"Fixed": {"sigma": 0.0}})
+        policy = qs.SingleCurveCSADiscountPolicy("USD", "SOFR")
+
+        # With zero rates and volatility the first annual observation sees the
+        # full principal. The second falls on maturity, after repayment.
+        for basis, years in [("Actual360", 365 / 360), ("Actual365", 1.0)]:
+            curve = qs.CurveConfiguration(
+                "SOFR", quotes.identifiers(), basis, "LogLinear"
+            )
+            with (
+                self.subTest(basis=basis),
+                qs.PricingContext(quotes, [curve], csa_policy=policy) as context,
+            ):
+                result = context.run_xva(config, [agreement])
+                values = result.xva_values.set_index("measure")["value"]
+                loss_given_default = 1.0 - recovery
+                hazard = credit_spread / loss_given_default
+                default_probability = 1.0 - math.exp(-hazard * years)
+                self.assertAlmostEqual(
+                    values["CVA"], principal * loss_given_default * default_probability
+                )
+                self.assertAlmostEqual(
+                    values["FVA"], principal * funding_spread * years
+                )
 
     def test_xva_separates_survival_derivatives_from_cds_cs01(self):
         netting_set = self.swap_netting_set(fixed_rate=0.02)

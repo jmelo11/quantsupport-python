@@ -48,13 +48,13 @@ compares the central difference with the sum of the two sensitivities.
        target="SOFR", value=-h, shock_type=qs.ScenarioType.Absolute,
    )])
    with context:
-       base_result = context.evaluate(trade, ["Value", "Sensitivities"])
+       base_result = trade.evaluate(["Value", "Sensitivities"])
        parallel_derivative = base_result.sensitivities["value"].sum()
        with up:
-           up_value = context.evaluate(trade).price
+           up_value = trade.evaluate().price
        with down:
-           down_value = context.evaluate(trade).price
-       restored_value = context.evaluate(trade).price
+           down_value = trade.evaluate().price
+       restored_value = trade.evaluate().price
    finite_difference = (up_value - down_value) / (2 * h)
    assert math.isclose(parallel_derivative, finite_difference, rel_tol=2e-5)
    assert math.isclose(restored_value, base_result.price, abs_tol=1e-8)
@@ -111,9 +111,9 @@ build the curve:
 - ``with_zero_rate_risk(grids)`` reports risk against zero rates implied by the
   curve's discount factors.
 
-Both return a ``RiskContext``. It has the usual ``evaluate()``, portfolio, and
-curve query methods. Pricing still uses the original curves and interpolation,
-so values do not change.
+Both methods return a ``RiskContext``. Inside each ``with view:`` block below,
+``trade.evaluate(requests)`` reports sensitivities in the selected basis.
+Pricing uses the original curves and interpolation, so values stay the same.
 
 This example reuses ``context``, ``reference``, and ``trade`` from
 :doc:`first-valuation`. Its zero-rate dates cover both original zero-rate
@@ -124,7 +124,7 @@ inputs, including the rate at the start of the curve.
 
    requests = [qs.Request.Value, qs.Request.Sensitivities]
    with context:
-       original = context.evaluate(trade, requests)
+       original = trade.evaluate(requests)
        projected = context.reproject_risk([
            "OIS_USD_SOFR_1Y", "OIS_USD_SOFR_10Y",
        ])
@@ -135,7 +135,7 @@ inputs, including the rate at the start of the curve.
 
    for view in [projected, zero_context]:
        with view:
-           result = view.evaluate(trade, requests)
+           result = trade.evaluate(requests)
            assert result.price == original.price
            assert set(result.sensitivities["pillar"]) == set(view.target_labels)
            print(list(zip(view.target_labels, view.target_values)))
@@ -328,13 +328,14 @@ different seeds before using these results in a risk report.
 
 ``run_xva`` calculates CVA and FVA. It does not return DVA.
 
-With a flat credit spread :math:`s_c` and recovery :math:`R`, the hazard rate is
-approximated as :math:`\lambda=s_c/(1-R)`, not :math:`\lambda=s_c`. A
-configured credit curve instead gives a bootstrapped survival curve.
+The domestic discount curve sets the time scale for rate simulation and
+calibration. With a flat credit spread :math:`s_c` and recovery :math:`R`,
+the engine uses a hazard rate of :math:`\lambda=s_c/(1-R)` on that same
+basis. A calibrated credit curve uses its own day count to interpolate
+survival probabilities.
 
-FVA uses the signed path value, not only EPE. Each time step is measured in
-ACT/365 and uses the value at the end of the step. Optional system discounting
-and the variation margin are applied in the FVA calculation. In outline,
+FVA uses the signed exposure after variation margin at the end of each
+interval. For one funding spread, the discounted adjustment is
 
 .. math::
 
@@ -343,11 +344,15 @@ and the variation margin are applied in the FVA calculation. In outline,
    D_{\mathrm{sys}}(0,t_i)\,s_f(t_i)\,
    \widetilde V_p(t_i)\,\Delta_i\right],
 
-where :math:`\widetilde V` is the value after the margin is applied.
-Variation margin changes the CVA and FVA, not the stored exposure profiles,
-which are before margin. Where configured, a funding-spread zero curve can be
-added on top of a funding index. There is no separate ``FundingSpreadCurve``
-class.
+where :math:`\widetilde V` is the signed exposure and :math:`\Delta_i` is
+the funding year fraction. A flat spread uses the domestic curve's day count.
+An implied forward spread uses the funding curve's basis, while a spread
+overlay accrues on its own basis. For a 90-day interval with a 20 bp forward
+spread on ACT/365 and a 40 bp overlay on ACT/360, the combined accrual per
+unit of exposure is ``0.002 * 90/365 + 0.004 * 90/360``.
+
+The stored exposure profiles show values before variation margin. Both
+CVA and FVA reflect the margin terms of the agreement.
 
 XVA sensitivities and CDS spread risk
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -427,7 +432,7 @@ valuation.
    receipt_trade = ReceiptTrade(receipt, reference)
    context.register_pricer(ReceiptTrade, ReceiptPricer())
    with context:
-       custom_result = context.evaluate(receipt_trade, ["Value"])
+       custom_result = receipt_trade.evaluate()
        print(custom_result.price)
    context.unregister_pricer(ReceiptTrade)
 

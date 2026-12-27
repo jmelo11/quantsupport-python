@@ -119,11 +119,13 @@ so `quantsupport.Swap` and `quantsupport.instruments.Swap` are the same class.
 
 ### Portfolios
 
-Group trades in a `Portfolio` and evaluate it with `context.evaluate`. The
-result is a standard `EvaluationResults`:
+Use `context.evaluate` to value a `Portfolio` of trades. Here a second
+position pays fixed on half the notional of the receive-fixed swap above.
+The portfolio's net value is half the value of the original position.
 
 ```python
-book = qs.Portfolio("PORTFOLIO", [position, another_position])
+pay_half = qs.Trade(swap, reference, qs.Side.ShortPay, notional=5_000_000)
+book = qs.Portfolio("PORTFOLIO", [position, pay_half])
 with context:
     result = context.evaluate(
         book, ["Value", "Sensitivities", "Cashflows"],
@@ -178,10 +180,11 @@ indices, a check against individual positions, and optional CSV exports.
   discount curve with the context's discount policy.
 - For bonds, request `YieldToMaturity`, `ModifiedDuration`, `ZSpread`, or the
   selected model's `OAS` instead of `FairRate`.
-- **Loans**: `Value` is the present value of future expected receipts. It does
-  not include the initial advance. Value loans as `qs.Trade` positions, alone or
-  in a portfolio, with `context.evaluate(...)`. Set fair-rate and refinancing
-  options with `PricerConfiguration.loan(...)`, and the discount curve with
+- **Loans** use `Value` for the present value of future expected receipts,
+  excluding the initial advance. Inside `with context:`, call
+  `loan_trade.evaluate()` for a single position or `context.evaluate(book)`
+  for a portfolio. Set fair-rate and refinancing options with
+  `PricerConfiguration.loan(...)` and the discount curve with
   `context.fixed_income_policy`.
 - **Equity options** use `BlackClosedForm` by default. To average simulated
   payoffs, set the `EquityEuropeanOption` pricer to `BlackMonteCarlo` and supply

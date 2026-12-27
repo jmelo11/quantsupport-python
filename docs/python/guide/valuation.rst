@@ -6,8 +6,9 @@ Each product has its own quotation conventions and supported measures.
 or price. Bond valuations also need a price or spread anchor.
 
 The examples below reuse ``reference`` and ``context`` from
-:doc:`first-valuation`. Enter the context again for each calculation; it
-rebuilds market objects as needed.
+:doc:`first-valuation`. Inside ``with context:``, call ``trade.evaluate()``
+for the position value or pass a list of measures to calculate. The active
+context supplies the market data and pricing policies.
 
 Build products explicitly
 -------------------------
@@ -25,6 +26,7 @@ A maker stores the parameters for a product and builds it with ``build()`` or
   maturity tenor with an explicit start date.
 
 .. code-block:: python
+   :name: guide-python-maker
 
    maker = qs.MakeSwap(
        identifier="spot-5y", start_tenor="0D", tenor="5Y",
@@ -33,12 +35,12 @@ A maker stores the parameters for a product and builds it with ``build()`` or
    with context:
        instrument = maker.build_using(context)
        trade = qs.Trade(instrument, context.evaluation_date)
-       result = context.evaluate(trade)
+       result = trade.evaluate()
 
 You can reuse the maker. The built instrument keeps its dates and contractual
-principal across valuations and scenarios. ``evaluate`` takes built trades; it
-does not build products or choose trade dates. To set a trade date relative to
-the context date, use ``MakeTrade(..., trade_tenor="0D").build_using(context)``.
+principal across valuations and scenarios. Set the execution date when you
+create the trade. For a date relative to the context date, use
+``MakeTrade(..., trade_tenor="0D").build_using(context)``.
 
 Tenor parameters by product:
 
@@ -119,7 +121,7 @@ includes accrued interest; the clean price does not.
        settlement_date=reference,
    )
    with context:
-       bond_result = context.evaluate(bond_trade, [
+       bond_result = bond_trade.evaluate([
            "Value", "YieldToMaturity", "ModifiedDuration",
            "ZSpread", "Sensitivities",
        ])
@@ -210,19 +212,16 @@ of prepayment and default.
 - Specify a ``LoanRepaymentStructure`` and one or more coupon templates.
 - Choose the discount curve with the context's discount policy. Loans have no
   ``discount_index`` field.
-- French amortization sets the principal schedule from the first amortization
-  rate. Later changes in floating coupons do not change that schedule.
+- French amortization uses the initial amortization rate to set the
+  contractual principal schedule. Valuation recalculates projected payments
+  at each reset using the remaining balance and accrual dates.
 
-Set the day count on each coupon. A floating coupon uses its ``day_counter``,
-or the index convention if you leave it out. A fixed coupon uses the day
-counter of its ``InterestRate``. The loan uses the same convention to amortize
-principal. ``Loan`` has no ``day_counter`` argument. To recover an annual rate
+Set the day count on each coupon. A floating coupon requires an interest
+rate index and uses its day count unless you supply ``day_counter``.
+A fixed coupon uses the day count of its ``InterestRate``. The loan uses
+the same convention to amortize principal. To recover an annual rate
 from an accumulation factor, use ``InterestRate.implied_rate(factor, start,
 end, day_counter, compounding, frequency)`` with the original conventions.
-
-French payments stay level until the first reset if ``amortization_rate``
-equals that reset's all-in rate, including spread and payoff bounds. Later
-resets can change payments without changing principal.
 
 .. code-block:: python
    :name: guide-python-loan
@@ -237,11 +236,9 @@ resets can change payments without changing principal.
        prepayment=qs.PrepaymentModelConfiguration.constant_annual_cpr(0.10),
    )
    original_terms = loan.to_dict()
+   loan_trade = qs.Trade(loan, reference)
    with context:
-       loan_result = context.evaluate(
-           qs.Trade(loan, reference),
-           ["Value", "Cashflows", "Sensitivities"],
-       )
+       loan_result = loan_trade.evaluate(["Value", "Cashflows", "Sensitivities"])
        print(loan_result.price)
    assert loan.to_dict() == original_terms
 
@@ -253,8 +250,12 @@ The loan cashflow report has its own layout. Scheduled receipts are leg 0,
 prepayment receipts leg 1, and recovery receipts leg 2. Do not read it like
 the generic swap cashflow table.
 
-Prepayment can be none, a constant annual CPR, or driven by the refinancing
-incentive. The refinancing model needs ``refinancing_benchmark_index`` in the
+You can specify a constant or dated annual conditional prepayment rate (CPR)
+or model the refinancing incentive. The prepayment probability for one full
+month is ``1 - (1 - cpr)**(1/12)``. For other intervals, replace ``1/12``
+with the coupon's contractual accrual fraction.
+
+The refinancing model needs ``refinancing_benchmark_index`` in the
 context's ``PricerConfiguration.loan(...)``. The benchmark is an index rate;
 it does not include the spreads or fees of a replacement loan.
 
@@ -283,8 +284,8 @@ segment and returns it in ``fair_rate``:
   still does not change.
 
 Choose ``True`` if the new coupon should also change the principal repayments.
-Set these options in the pricer configuration and value the loan with
-``context.evaluate(...)`` as usual:
+Set these options in the pricer configuration, then ask for the fair rate
+of the first coupon segment on the same loan trade.
 
 .. code-block:: python
 
@@ -293,7 +294,7 @@ Set these options in the pricer configuration and value the loan with
        refinancing_benchmark_index=qs.MarketIndex.SOFR,
    )]
    with context:
-       par = context.evaluate(qs.Trade(loan, reference), [qs.Request.FairRate(0)])
+       par = loan_trade.evaluate([qs.Request.FairRate(0)])
 
 Loan trades are valued with ``LoanPricer``, also inside portfolios and
 scenarios. Discounting follows ``context.fixed_income_policy``. Without a loan
@@ -339,9 +340,9 @@ at valuation time or Monte Carlo pricing.
        end_accrual_date=reference + "15M", strike=0.03, currency="USD",
        market_index="SOFR", payoff_type="Caplet",
    ).build()
+   caplet_trade = qs.Trade(caplet, reference, notional=1_000_000)
    with context:
-       caplet_trade = qs.Trade(caplet, reference, notional=1_000_000)
-       print(context.evaluate(caplet_trade).price)
+       print(caplet_trade.evaluate().price)
 
 The following swaption uses the same fixed short-rate volatility.
 
@@ -360,10 +361,9 @@ The following swaption uses the same fixed short-rate volatility.
        "PAYER-1Y5Y", reference + "1Y", reference + "6Y",
        0.03, 1_000_000, "USD", "SOFR", swaption_type="Payer",
    )
+   swaption_trade = qs.Trade(swaption, reference)
    with context:
-       option_result = context.evaluate(
-           qs.Trade(swaption, reference), ["Value", "Sensitivities"],
-       )
+       option_result = swaption_trade.evaluate(["Value", "Sensitivities"])
        print(option_result.price)
 
 To calibrate the swaption model, replace the fixed parameter source with
@@ -480,12 +480,11 @@ only where the API documents a string form.
 An equity forward needs a spot fixing on the evaluation date and a forward
 curve. Without a dividend curve, dividends are zero.
 
-FX rates are quoted as units of the quote currency per one unit of the base
-currency. A market-implied forward and a contracted forward rate are different
-values. The FX-forward pricer uses ``spot * df_quote / df_base``. The FX-option
-pricer uses its own base and quote carry convention. Do not assume the two
-formulas match when checking parity. Before you build a hedge, check the
-pricer, the discount policy, and the currency of the result.
+FX forwards and European FX options use ``spot * df_base / df_quote`` for
+the market-implied forward, in quote currency per unit of base currency.
+For EUR/USD, multiply the USD price of one euro by the EUR discount factor
+and divide by the USD discount factor for the same date. Use the curves
+selected by the trade's discount policy.
 
 A CDS also needs a survival (credit) curve and a recovery rate.
 ``CreditCurveConfiguration`` bootstraps a credit curve from credit quotes; pass
@@ -530,7 +529,8 @@ numeric variable. It does not return sensitivity or cashflow tables.
   simulation configuration overrides them, and models defined in the script
   override both.
 - A script in a currency other than the base currency needs an explicit
-  discount index.
+  discount index. The discount curve's day count determines model times
+  for all rate factors in the script.
 - Scripts support rate models only. Correlated FX and equity factors are not
   available.
 

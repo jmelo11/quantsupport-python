@@ -1568,7 +1568,7 @@ class Trade:
         MakeTrade.build_using for a relative execution date.
     side : Side or str, optional
         Direction, defaulting to Side.LongReceive when None. Strings accept
-        LongReceive, Long, Receive, PayShort, Pay, or Short, case-insensitively.
+        LongReceive, Long, Receive, ShortPay, Pay, or Short, case-insensitively.
         Use side, not a negative amount, to reverse a position.
     notional : float, optional
         Finite non-negative position amount in the instrument's notional currency.

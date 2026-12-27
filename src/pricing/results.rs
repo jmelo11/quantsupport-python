@@ -3,7 +3,7 @@
 //! Tabular results (sensitivities, cashflows) are returned as pandas
 //! DataFrames.
 
-use pyo3::prelude::*;
+use pyo3::{pyclass, pymethods, types::PyAnyMethods, Bound, IntoPyObject, PyAny, PyResult, Python};
 use quantsupport::prelude::{
     CashflowRow as NativeCashflowRow, CashflowsTable, CouponDetails, Date,
     EvaluationResults as QsEvaluationResults, SensitivityMap,
@@ -31,16 +31,16 @@ struct CashflowRow {
 impl From<NativeCashflowRow<'_>> for CashflowRow {
     fn from(row: NativeCashflowRow<'_>) -> Self {
         Self {
-            coupon_details: row.coupon_details.cloned(),
-            payment_date: row.payment_date.to_string(),
-            cashflow_type: row.kind.to_string(),
-            amount: row.amount,
-            fixing: row.fixing,
-            accrual_period: row.accrual_period,
-            currency: row.currency.to_string(),
-            caplet_strike: row.caplet_strike,
-            floorlet_strike: row.floorlet_strike,
-            leg_index: row.leg_index,
+            coupon_details: row.coupon_details().cloned(),
+            payment_date: row.payment_date().to_string(),
+            cashflow_type: row.kind().to_string(),
+            amount: row.amount(),
+            fixing: row.fixing(),
+            accrual_period: row.accrual_period(),
+            currency: row.currency().to_string(),
+            caplet_strike: row.caplet_strike(),
+            floorlet_strike: row.floorlet_strike(),
+            leg_index: row.leg_index(),
         }
     }
 }
@@ -554,7 +554,10 @@ impl EvaluationResults {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use pyo3::Python;
+    use quantsupport::prelude::SensitivityMap;
+
+    use super::sensitivity_pairs;
 
     #[test]
     fn incomplete_native_risk_rows_are_rejected_before_conversion() {

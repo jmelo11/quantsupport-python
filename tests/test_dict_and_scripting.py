@@ -168,7 +168,11 @@ class DictAndScriptTests(unittest.TestCase):
             context.simulation_configurations = [configuration]
             with context:
                 simulation = context.simulation("SOFR")
-                return simulation.paths(), simulation.dates(), context.quotes.reference_date
+                return (
+                    simulation.paths(),
+                    simulation.dates(),
+                    context.quotes.reference_date,
+                )
 
         base, dates, reference = simulate(0.0)
         single, _, _ = simulate(sigma)
@@ -822,7 +826,7 @@ class DictAndScriptTests(unittest.TestCase):
         short = qs.Trade(
             instrument,
             "2026-02-24",
-            side="PayShort",
+            side="ShortPay",
             pricing_anchor=long.pricing_anchor,
         )
         self.assertEqual(long.pricing_anchor.to_dict(), {"DirtyPrice": 98.0})

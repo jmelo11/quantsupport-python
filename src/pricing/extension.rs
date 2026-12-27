@@ -390,7 +390,8 @@ impl Trade {
         let instrument = self.instrument.bind(py).repr()?.extract::<String>()?;
         Ok(format!(
             "Trade(instrument={instrument}, trade_date='{}', side={:?})",
-            self.trade_date, self.side
+            self.trade_date,
+            PySide::from(self.side)
         ))
     }
 }

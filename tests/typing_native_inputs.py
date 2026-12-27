@@ -2,13 +2,14 @@
 
 from typing import Any
 
-from pandas import DataFrame
 import quantsupport as qs
+from pandas import DataFrame
 from typing_extensions import assert_type
 
 assert_type(qs.MarketIndex.IBR, qs.MarketIndex)
 assert_type(qs.Calendar.Colombia, qs.Calendar)
 assert_type(qs.Currency.EUR, qs.Currency)
+assert_type(qs.Side.ShortPay, qs.Side)
 assert_type(qs.MarketIndex.EURIBOR12m, qs.MarketIndex)
 assert_type(qs.MarketIndex.other(name="FUNDING"), qs.MarketIndex)
 assert_type(qs.Frequency.Monthly, qs.Frequency)
@@ -97,10 +98,19 @@ def inspect_contract(loan: qs.Loan) -> None:
 
 
 assert_type(qs.Calendar.TARGET, qs.Calendar)
+assert_type(qs.Calendar.ChileBanking, qs.Calendar)
+assert_type(
+    qs.ForwardMarketConfiguration(
+        start + period,
+        volatility_roll="ForwardVariance",
+        volatility_day_counter=qs.DayCounter.Thirty360,
+    ),
+    qs.ForwardMarketConfiguration,
+)
 assert_type(
     qs.Calendar.TARGET.business_days_between(from_=start, to=start + period), int
 )
-assert_type(qs.Calendar.UnitedStates(market=qs.UnitedStatesMarket.Sofr), qs.Calendar)
+assert_type(qs.Calendar.UnitedStates(market=qs.UnitedStatesMarket.SOFR), qs.Calendar)
 assert_type(
     qs.Calendar.JointCalendar(
         calendars=[qs.Calendar.TARGET, qs.Calendar.Japan],
