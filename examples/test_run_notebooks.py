@@ -3,8 +3,10 @@
 import json
 import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest import TestCase, main
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
@@ -25,6 +27,79 @@ class NotebookSelectionTests(TestCase):
         for selector in ["hullwhite/data", "../README.md", "unknown.ipynb"]:
             with self.subTest(selector=selector), self.assertRaises(ValueError):
                 runner._select_notebooks([selector])
+
+
+class ColabSetupTests(TestCase):
+    def _setup_source(self, path):
+        notebook = nbformat.read(path, as_version=4)
+        setup = next(cell for cell in notebook.cells if cell.cell_type == "code")
+        self.assertEqual(setup.id, "colab-setup")
+        return setup.source
+
+    def test_setup_leaves_local_kernels_unchanged(self):
+        with (
+            patch.dict(sys.modules),
+            patch.object(sys, "path", sys.path.copy()),
+            patch("subprocess.check_call") as command,
+        ):
+            sys.modules.pop("google.colab", None)
+            original = sys.path.copy()
+            for path in runner._select_notebooks([]):
+                with self.subTest(notebook=path.name):
+                    exec(self._setup_source(path), {})
+                    command.assert_not_called()
+                    self.assertEqual(sys.path, original)
+
+    def test_colab_reuses_the_installed_release_and_finds_each_market(self):
+        clones = []
+
+        def run(args):
+            if args[0] == sys.executable:
+                self.assertEqual(args[1:4], ["-m", "pip", "install"])
+                self.assertIn("quantsupport>=0.1.26", args)
+                return
+            self.assertEqual(args[:2], ["git", "clone"])
+            self.assertEqual(args[args.index("--branch") + 1], "v0.2.7")
+            self.assertIn("https://github.com/jmelo11/quantsupport-python.git", args)
+            checkout = Path(args[-1])
+            shutil.copytree(runner.EXAMPLES, checkout / "examples")
+            clones.append(checkout)
+
+        with (
+            TemporaryDirectory() as directory,
+            patch("tempfile.gettempdir", return_value=directory),
+            patch("importlib.metadata.version", return_value="0.2.7"),
+            patch.dict(sys.modules, {"google.colab": MagicMock()}),
+            patch("subprocess.check_call", side_effect=run) as command,
+        ):
+            for path in runner._select_notebooks([]):
+                with (
+                    self.subTest(notebook=path.name),
+                    patch.object(sys, "path", sys.path.copy()),
+                ):
+                    setup = self._setup_source(path)
+                    command.reset_mock()
+                    exec(setup, {})
+                    command.assert_called()
+                    exec(setup, {})
+                    if "from market_data import" in path.read_text(encoding="utf-8"):
+                        relative = path.parent.relative_to(runner.EXAMPLES)
+                        folder = clones[0] / "examples" / relative
+                        self.assertEqual(Path(sys.path[0]), folder.resolve())
+                        self.assertEqual(sys.path.count(sys.path[0]), 1)
+                        self.assertTrue((folder / "market_data.py").is_file())
+            self.assertEqual(len(clones), 1)
+
+    def test_failed_installation_stops_before_fetching_market_data(self):
+        setup = self._setup_source(runner.EXAMPLES / "bootstrap/curves.ipynb")
+        failure = subprocess.CalledProcessError(1, "pip")
+        with (
+            patch.dict(sys.modules, {"google.colab": MagicMock()}),
+            patch("subprocess.check_call", side_effect=failure) as command,
+        ):
+            with self.assertRaises(subprocess.CalledProcessError):
+                exec(setup, {})
+            command.assert_called_once()
 
 
 class KernelEnvironmentTests(TestCase):

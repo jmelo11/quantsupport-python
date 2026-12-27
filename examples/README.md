@@ -6,30 +6,36 @@ your position, supply market data and request a valuation. Each notebook
 sets up its own inputs, so you can also go straight to the product or
 report you need.
 
-[Install and run](#install-and-run) the examples locally or browse the
+Select **Open in Colab** below and choose **Runtime → Run all** in a fresh
+Python runtime. The first code cell installs QuantSupport from PyPI. When
+a notebook uses companion files, it also downloads the matching release
+from GitHub so the market data and pricing library use the same version.
+Choose **File → Save a copy in Drive** to keep your edits.
+
+You can also [install and run](#install-and-run) the examples locally or browse the
 [published notebooks](https://jmelo11.github.io/quantsupport-python/python/studies/index.html)
 with saved tables and charts. The [test suites](#test-suites) cover numerical
 behavior and the notebook runner.
 
 ## Catalog by financial workflow
 
-| Notebook | What you will do |
-| --- | --- |
-| [First swap valuation](valuation/swaps/tour.ipynb) | Set payment conventions and trade direction, then request PV, cashflows and quote risk |
-| [Discount curves](bootstrap/curves.ipynb) | Bootstrap SOFR, inspect nodes and pillars, and obtain discount factors, forwards and zero rates |
-| [Par swap quotes](valuation/swaps/par_swap.ipynb) | Use `Request.FairRate(0)` to quote fixed coupons across maturities |
-| [Currency conversion](valuation/swaps/currency_conversion.ipynb) | Read USD/CLP spot, value an ICP swap under USD collateral and display CLP payments |
-| [Fixed-rate bond](valuation/bonds/fixed_rate_bond.ipynb) | Enter a clean price and request yield, duration, Z-spread, payments and sensitivities |
-| [Callable stepped-coupon bond](valuation/bonds/stepped_coupon_bond.ipynb) | Specify coupons, amortization and call windows, then value the bond at a quoted OAS using a Hull–White tree |
-| [Caps and caplets](valuation/caps/caps_and_caplets.ipynb) | Price a single caplet and a quarterly cap, then report rate and volatility risk in USD |
-| [Loans](valuation/loans/loans.ipynb) | Set up amortization, interest resets, prepayment, funding and borrower credit terms |
-| [Curves and volatility](volatilitysurface/curves_and_volatility.ipynb) | Plot Black volatility smiles and revalue a swap and caplet after separate market shocks |
-| [Short-rate simulations](hullwhite/simulations.ipynb) | Configure a Hull–White simulation, choose a seed and path count, and inspect the distribution of rates |
-| [Building a portfolio](sensitivity/portfolio.ipynb) | Set trade sizes and sides, request portfolio reports and add a EUR position to a USD book |
-| [Payment aggregation](sensitivity/portfolio_aggregation.ipynb) | Inspect weighted coupons, distinguish fixing indices and export interest and principal reports |
-| [Portfolio risk](sensitivity/portfolio_risk.ipynb) | Read risk contributions by trade and compute portfolio P&L under rate and volatility scenarios |
-| [Scripted cashflows](scripting/scripted_cashflows.ipynb) | Define dated rate observations and payments for a caplet and an amortizing note |
-| [Exposure and XVA](cva/xva.ipynb) | Set up netting and collateral terms, then read exposure profiles, CVA, FVA and their risk measures |
+| Notebook | What you will do | Run online |
+| --- | --- | --- |
+| [First swap valuation](valuation/swaps/tour.ipynb) | Set payment conventions and trade direction, then request PV, cashflows and quote risk | [Open in Colab](https://colab.research.google.com/github/jmelo11/quantsupport-python/blob/main/examples/valuation/swaps/tour.ipynb) |
+| [Discount curves](bootstrap/curves.ipynb) | Bootstrap SOFR, inspect nodes and pillars, and obtain discount factors, forwards and zero rates | [Open in Colab](https://colab.research.google.com/github/jmelo11/quantsupport-python/blob/main/examples/bootstrap/curves.ipynb) |
+| [Par swap quotes](valuation/swaps/par_swap.ipynb) | Use `Request.FairRate(0)` to quote fixed coupons across maturities | [Open in Colab](https://colab.research.google.com/github/jmelo11/quantsupport-python/blob/main/examples/valuation/swaps/par_swap.ipynb) |
+| [Currency conversion](valuation/swaps/currency_conversion.ipynb) | Read USD/CLP spot, value an ICP swap under USD collateral and display CLP payments | [Open in Colab](https://colab.research.google.com/github/jmelo11/quantsupport-python/blob/main/examples/valuation/swaps/currency_conversion.ipynb) |
+| [Fixed-rate bond](valuation/bonds/fixed_rate_bond.ipynb) | Enter a clean price and request yield, duration, Z-spread, payments and sensitivities | [Open in Colab](https://colab.research.google.com/github/jmelo11/quantsupport-python/blob/main/examples/valuation/bonds/fixed_rate_bond.ipynb) |
+| [Callable stepped-coupon bond](valuation/bonds/stepped_coupon_bond.ipynb) | Specify coupons, amortization and call windows, then value the bond at a quoted OAS using a Hull–White tree | [Open in Colab](https://colab.research.google.com/github/jmelo11/quantsupport-python/blob/main/examples/valuation/bonds/stepped_coupon_bond.ipynb) |
+| [Caps and caplets](valuation/caps/caps_and_caplets.ipynb) | Price a single caplet and a quarterly cap, then report rate and volatility risk in USD | [Open in Colab](https://colab.research.google.com/github/jmelo11/quantsupport-python/blob/main/examples/valuation/caps/caps_and_caplets.ipynb) |
+| [Loans](valuation/loans/loans.ipynb) | Set up amortization, interest resets, prepayment, funding and borrower credit terms | [Open in Colab](https://colab.research.google.com/github/jmelo11/quantsupport-python/blob/main/examples/valuation/loans/loans.ipynb) |
+| [Curves and volatility](volatilitysurface/curves_and_volatility.ipynb) | Plot Black volatility smiles and revalue a swap and caplet after separate market shocks | [Open in Colab](https://colab.research.google.com/github/jmelo11/quantsupport-python/blob/main/examples/volatilitysurface/curves_and_volatility.ipynb) |
+| [Short-rate simulations](hullwhite/simulations.ipynb) | Configure a Hull–White simulation, choose a seed and path count, and inspect the distribution of rates | [Open in Colab](https://colab.research.google.com/github/jmelo11/quantsupport-python/blob/main/examples/hullwhite/simulations.ipynb) |
+| [Building a portfolio](sensitivity/portfolio.ipynb) | Set trade sizes and sides, request portfolio reports and add a EUR position to a USD book | [Open in Colab](https://colab.research.google.com/github/jmelo11/quantsupport-python/blob/main/examples/sensitivity/portfolio.ipynb) |
+| [Payment aggregation](sensitivity/portfolio_aggregation.ipynb) | Inspect weighted coupons, distinguish fixing indices and export interest and principal reports | [Open in Colab](https://colab.research.google.com/github/jmelo11/quantsupport-python/blob/main/examples/sensitivity/portfolio_aggregation.ipynb) |
+| [Portfolio risk](sensitivity/portfolio_risk.ipynb) | Read risk contributions by trade and compute portfolio P&L under rate and volatility scenarios | [Open in Colab](https://colab.research.google.com/github/jmelo11/quantsupport-python/blob/main/examples/sensitivity/portfolio_risk.ipynb) |
+| [Scripted cashflows](scripting/scripted_cashflows.ipynb) | Define dated rate observations and payments for a caplet and an amortizing note | [Open in Colab](https://colab.research.google.com/github/jmelo11/quantsupport-python/blob/main/examples/scripting/scripted_cashflows.ipynb) |
+| [Exposure and XVA](cva/xva.ipynb) | Set up netting and collateral terms, then read exposure profiles, CVA, FVA and their risk measures | [Open in Colab](https://colab.research.google.com/github/jmelo11/quantsupport-python/blob/main/examples/cva/xva.ipynb) |
 
 For commands by product, see the [valuation catalog](valuation/README.md).
 The [portfolio and risk catalog](sensitivity/README.md) also includes a

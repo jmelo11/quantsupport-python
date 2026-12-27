@@ -94,22 +94,22 @@ def generate(app):
                     f"Missing official computational study: {relative}"
                 )
             notebook = json.loads(source.read_text(encoding="utf-8"))
-            source_url = (
-                f"https://github.com/jmelo11/quantsupport-python/blob/main/{relative}"
-            )
+            github_path = f"jmelo11/quantsupport-python/blob/main/{relative}"
+            source_url = f"https://github.com/{github_path}"
+            colab_url = f"https://colab.research.google.com/github/{github_path}"
             companions = source_url.rsplit("/", 1)[0].replace("/blob/", "/tree/")
             introduction = {
                 "cell_type": "markdown",
                 "metadata": {},
                 "id": "publication-source",
                 "source": [
-                    f"**Computational study.** [Canonical notebook]({source_url}) · "
-                    f"[Companion files and setup]({companions}). "
-                    f"{{download}}`Download this notebook <{slug}.ipynb>`.\n\n",
-                    "This page renders saved outputs; the documentation build does not execute it. "
-                    "Run the canonical notebook from its own directory with the checkout-built "
-                    "binding to reproduce the computation. Each study records its market inputs "
-                    "and numerical assumptions.\n",
+                    f"[Open in Colab]({colab_url}) · [Source notebook]({source_url}) · "
+                    f"[Companion files]({companions}) · "
+                    f"{{download}}`Download this notebook <{slug}.ipynb>`\n\n",
+                    "This page shows saved results because the documentation build "
+                    "does not execute the notebook. To change the inputs, select "
+                    "**Runtime → Run all** in Colab or run the notebook locally "
+                    "from its own folder.\n",
                 ],
             }
             cells = notebook.get("cells", [])
