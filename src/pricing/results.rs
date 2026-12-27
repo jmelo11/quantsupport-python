@@ -3,17 +3,20 @@
 //! Tabular results (sensitivities, cashflows) are returned as pandas
 //! DataFrames.
 
-use pyo3::prelude::*;
-use quantsupport::prelude::EvaluationResults as QsEvaluationResults;
+use pyo3::{pyclass, pymethods, types::PyAnyMethods, Bound, IntoPyObject, PyAny, PyResult, Python};
+use quantsupport::prelude::{
+    CashflowRow as NativeCashflowRow, CashflowsTable, CouponDetails, Date,
+    EvaluationResults as QsEvaluationResults, SensitivityMap,
+};
 use quantsupport::utils::tools::sort_sensitivities_by_tenor;
 use serde::Deserialize;
 
-use crate::common::conversion::{dataframe, datetime_column, extract_date, from_py};
+use crate::common::conversion::{dataframe, datetime_column, extract_date, from_py, qs_err};
 
 /// A single cashflow row extracted from the Rust `CashflowsTable`.
 #[derive(Clone)]
 struct CashflowRow {
-    coupon_details: Option<quantsupport::prelude::CouponDetails>,
+    coupon_details: Option<CouponDetails>,
     payment_date: String,
     cashflow_type: String,
     amount: f64,
@@ -25,11 +28,28 @@ struct CashflowRow {
     leg_index: usize,
 }
 
+impl From<NativeCashflowRow<'_>> for CashflowRow {
+    fn from(row: NativeCashflowRow<'_>) -> Self {
+        Self {
+            coupon_details: row.coupon_details().cloned(),
+            payment_date: row.payment_date().to_string(),
+            cashflow_type: row.kind().to_string(),
+            amount: row.amount(),
+            fixing: row.fixing(),
+            accrual_period: row.accrual_period(),
+            currency: row.currency().to_string(),
+            caplet_strike: row.caplet_strike(),
+            floorlet_strike: row.floorlet_strike(),
+            leg_index: row.leg_index(),
+        }
+    }
+}
+
 /// A cashflow supplied by a Python pricer, including optional contractual terms.
 #[derive(Deserialize)]
 struct CashflowInput {
     #[serde(default)]
-    coupon_details: Option<quantsupport::prelude::CouponDetails>,
+    coupon_details: Option<CouponDetails>,
     payment_date: String,
     #[serde(rename = "type", alias = "cashflow_type")]
     cashflow_type: String,
@@ -78,6 +98,119 @@ fn extract_sensitivities(obj: &Bound<'_, PyAny>) -> PyResult<Vec<(String, f64)>>
     ))
 }
 
+/// Preserve the original currency and distinguish principal, fees and coupons.
+fn native_cashflows(rows: &[CashflowRow]) -> PyResult<CashflowsTable> {
+    let mut flows = CashflowsTable::new();
+    for row in rows {
+        flows.add_cashflow(
+            Date::from_str(&row.payment_date, "%Y-%m-%d").map_err(qs_err)?,
+            row.cashflow_type.parse().map_err(qs_err)?,
+            row.amount,
+            row.fixing,
+            row.accrual_period,
+            row.currency.parse().map_err(qs_err)?,
+            row.floorlet_strike,
+            row.caplet_strike,
+            row.leg_index,
+        );
+        if let Some(details) = &row.coupon_details {
+            flows.set_last_coupon_details(details.clone());
+        }
+    }
+    Ok(flows)
+}
+
+type FrameColumns<'py> = Vec<(&'static str, Bound<'py, PyAny>)>;
+
+fn payment_columns<'py>(py: Python<'py>, rows: &[CashflowRow]) -> PyResult<FrameColumns<'py>> {
+    let count = rows.len();
+    let mut payment_date = Vec::with_capacity(count);
+    let mut cashflow_type = Vec::with_capacity(count);
+    let mut amount = Vec::with_capacity(count);
+    let mut fixing = Vec::with_capacity(count);
+    let mut accrual_period = Vec::with_capacity(count);
+    let mut currency = Vec::with_capacity(count);
+    let mut caplet_strike = Vec::with_capacity(count);
+    let mut floorlet_strike = Vec::with_capacity(count);
+    let mut leg_index = Vec::with_capacity(count);
+    for row in rows {
+        payment_date.push(row.payment_date.as_str());
+        cashflow_type.push(row.cashflow_type.as_str());
+        amount.push(row.amount);
+        fixing.push(row.fixing);
+        accrual_period.push(row.accrual_period);
+        currency.push(row.currency.as_str());
+        caplet_strike.push(row.caplet_strike);
+        floorlet_strike.push(row.floorlet_strike);
+        leg_index.push(row.leg_index);
+    }
+    Ok(vec![
+        (
+            "payment_date",
+            datetime_column(py, payment_date.into_pyobject(py)?.into_any())?,
+        ),
+        ("type", cashflow_type.into_pyobject(py)?.into_any()),
+        ("amount", amount.into_pyobject(py)?.into_any()),
+        ("fixing", fixing.into_pyobject(py)?.into_any()),
+        (
+            "accrual_period",
+            accrual_period.into_pyobject(py)?.into_any(),
+        ),
+        ("currency", currency.into_pyobject(py)?.into_any()),
+        ("caplet_strike", caplet_strike.into_pyobject(py)?.into_any()),
+        (
+            "floorlet_strike",
+            floorlet_strike.into_pyobject(py)?.into_any(),
+        ),
+        ("leg_index", leg_index.into_pyobject(py)?.into_any()),
+    ])
+}
+
+/// Keep one entry per payment, including null values for non-coupon rows.
+fn coupon_values<T>(
+    rows: &[CashflowRow],
+    extract: impl Fn(&CouponDetails) -> Option<T>,
+) -> Vec<Option<T>> {
+    rows.iter()
+        .map(|row| row.coupon_details.as_ref().and_then(&extract))
+        .collect()
+}
+
+fn coupon_columns<'py>(py: Python<'py>, rows: &[CashflowRow]) -> PyResult<FrameColumns<'py>> {
+    let dates = |extract: fn(&CouponDetails) -> Option<Date>| {
+        let values = coupon_values(rows, |terms| extract(terms).map(|date| date.to_string()));
+        datetime_column(py, values.into_pyobject(py)?.into_any())
+    };
+    let indices = coupon_values(rows, |terms| terms.market_index().map(ToString::to_string));
+    let notionals = coupon_values(rows, |terms| Some(terms.notional()));
+    let rates = coupon_values(rows, CouponDetails::rate);
+    let spreads = coupon_values(rows, CouponDetails::spread);
+    let day_counts = coupon_values(rows, |terms| Some(format!("{:?}", terms.day_counter())));
+    let overnight = coupon_values(rows, |terms| {
+        terms
+            .overnight_conventions()
+            .map(|conventions| format!("{conventions:?}"))
+    });
+    let payoffs = coupon_values(rows, |terms| {
+        terms.payoff().map(|payoff| format!("{payoff:?}"))
+    });
+    Ok(vec![
+        ("fixing_date", dates(CouponDetails::fixing_date)?),
+        ("accrual_start", dates(|terms| Some(terms.accrual_start()))?),
+        ("accrual_end", dates(|terms| Some(terms.accrual_end()))?),
+        ("market_index", indices.into_pyobject(py)?.into_any()),
+        ("notional", notionals.into_pyobject(py)?.into_any()),
+        ("rate", rates.into_pyobject(py)?.into_any()),
+        ("spread", spreads.into_pyobject(py)?.into_any()),
+        ("day_counter", day_counts.into_pyobject(py)?.into_any()),
+        (
+            "overnight_conventions",
+            overnight.into_pyobject(py)?.into_any(),
+        ),
+        ("payoff", payoffs.into_pyobject(py)?.into_any()),
+    ])
+}
+
 /// Results of evaluating a trade.
 #[pyclass(module = "quantsupport", name = "EvaluationResults", subclass, dict)]
 pub struct EvaluationResults {
@@ -96,7 +229,6 @@ pub struct EvaluationResults {
 
 impl EvaluationResults {
     pub(crate) fn to_qs(&self) -> PyResult<QsEvaluationResults> {
-        use quantsupport::prelude::{CashflowsTable, Currency, Date, SensitivityMap};
         let mut result = QsEvaluationResults::new(self.evaluation_date, self.identifier.clone());
         if let Some(value) = self.price {
             result = result.with_price(value);
@@ -128,57 +260,17 @@ impl EvaluationResults {
             );
         }
         if let Some(rows) = &self.cashflows {
-            let mut flows = CashflowsTable::new();
-            for row in rows {
-                flows.add_cashflow(
-                    Date::from_str(&row.payment_date, "%Y-%m-%d")
-                        .map_err(crate::common::conversion::qs_err)?,
-                    quantsupport::prelude::CashflowKind::try_from(row.cashflow_type.as_str())
-                        .map_err(crate::common::conversion::qs_err)?,
-                    row.amount,
-                    row.fixing,
-                    row.accrual_period,
-                    row.currency
-                        .parse::<Currency>()
-                        .map_err(crate::common::conversion::qs_err)?,
-                    row.floorlet_strike,
-                    row.caplet_strike,
-                    row.leg_index,
-                );
-                if let Some(details) = &row.coupon_details {
-                    flows.set_last_coupon_details(details.clone());
-                }
-            }
-            result = result.with_cashflows(flows);
+            result = result.with_cashflows(native_cashflows(rows)?);
         }
         Ok(result)
     }
 
-    pub fn from_qs(res: &QsEvaluationResults) -> Self {
-        let sensitivities = res.sensitivities().map(|s| {
-            s.instrument_keys()
-                .iter()
-                .cloned()
-                .zip(s.exposure().iter().copied())
-                .collect()
-        });
-        let cashflows = res.cashflows().map(|t| {
-            (0..t.payment_dates().len())
-                .map(|i| CashflowRow {
-                    coupon_details: t.coupon_details()[i].clone(),
-                    payment_date: t.payment_dates()[i].to_string(),
-                    cashflow_type: t.cashflow_types()[i].to_string(),
-                    amount: t.amounts()[i],
-                    fixing: t.fixing()[i],
-                    accrual_period: t.accrual_periods()[i],
-                    currency: t.currencies()[i].to_string(),
-                    caplet_strike: t.caplet_strikes()[i],
-                    floorlet_strike: t.floorlet_strikes()[i],
-                    leg_index: t.leg_indices()[i],
-                })
-                .collect()
-        });
-        Self {
+    pub fn from_qs(res: &QsEvaluationResults) -> PyResult<Self> {
+        let sensitivities = res.sensitivities().map(sensitivity_pairs).transpose()?;
+        let cashflows = res
+            .cashflows()
+            .map(|table| table.rows().map(CashflowRow::from).collect());
+        Ok(Self {
             evaluation_date: res.evaluation_date(),
             identifier: res.identifier().to_string(),
             price: res.price(),
@@ -190,8 +282,26 @@ impl EvaluationResults {
             accrued_amount: res.accrued_amount(),
             sensitivities,
             cashflows,
-        }
+        })
     }
+}
+
+/// Check alignment before pairing risk factors with derivatives, preserving raw duplicates.
+fn sensitivity_pairs(risk: &SensitivityMap) -> PyResult<Vec<(String, f64)>> {
+    let labels = risk.instrument_keys();
+    let exposures = risk.exposure();
+    if labels.len() != exposures.len() {
+        return Err(crate::common::errors::invalid_value(format!(
+            "{} risk labels for {} exposures",
+            labels.len(),
+            exposures.len()
+        )));
+    }
+    Ok(labels
+        .iter()
+        .cloned()
+        .zip(exposures.iter().copied())
+        .collect())
 }
 
 #[pymethods]
@@ -277,12 +387,6 @@ impl EvaluationResults {
         self.yield_to_maturity
     }
 
-    /// Alias for `yield_to_maturity`.
-    #[getter]
-    fn ytm(&self) -> Option<f64> {
-        self.yield_to_maturity
-    }
-
     /// Modified duration, if requested and supported by the pricer.
     #[getter]
     fn modified_duration(&self) -> Option<f64> {
@@ -321,11 +425,11 @@ impl EvaluationResults {
             return Ok(None);
         };
         let mut map = std::collections::BTreeMap::new();
-        for (k, v) in pairs {
-            *map.entry(k.clone()).or_insert(0.0) += v;
+        for (pillar, exposure) in pairs {
+            *map.entry(pillar.clone()).or_insert(0.0) += exposure;
         }
         let (pillars, values): (Vec<String>, Vec<f64>) = map.into_iter().unzip();
-        let risk = quantsupport::prelude::SensitivityMap::default()
+        let risk = SensitivityMap::default()
             .with_instrument_keys(&pillars)
             .with_exposure(&values);
         let risk = sort_sensitivities_by_tenor(&risk, self.evaluation_date);
@@ -357,12 +461,11 @@ impl EvaluationResults {
     /// Amounts use payment dates; no allocation to accrual periods is performed.
     #[getter]
     fn cashflow_summary<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyAny>>> {
-        let native = self.to_qs()?;
-        let Some(flows) = native.cashflows() else {
+        let Some(cashflows) = &self.cashflows else {
             return Ok(None);
         };
-        let rows = quantsupport::prelude::summarize_cashflows(flows)
-            .map_err(crate::common::conversion::qs_err)?;
+        let flows = native_cashflows(cashflows)?;
+        let rows = quantsupport::prelude::summarize_cashflows(&flows).map_err(qs_err)?;
         Ok(Some(dataframe(
             py,
             &[
@@ -429,159 +532,9 @@ impl EvaluationResults {
         let Some(rows) = &self.cashflows else {
             return Ok(None);
         };
-        let n = rows.len();
-        let mut payment_date = Vec::with_capacity(n);
-        let mut cashflow_type = Vec::with_capacity(n);
-        let mut amount = Vec::with_capacity(n);
-        let mut fixing = Vec::with_capacity(n);
-        let mut accrual_period = Vec::with_capacity(n);
-        let mut currency = Vec::with_capacity(n);
-        let mut caplet_strike = Vec::with_capacity(n);
-        let mut floorlet_strike = Vec::with_capacity(n);
-        let mut leg_index = Vec::with_capacity(n);
-        for r in rows {
-            payment_date.push(r.payment_date.clone());
-            cashflow_type.push(r.cashflow_type.clone());
-            amount.push(r.amount);
-            fixing.push(r.fixing);
-            accrual_period.push(r.accrual_period);
-            currency.push(r.currency.clone());
-            caplet_strike.push(r.caplet_strike);
-            floorlet_strike.push(r.floorlet_strike);
-            leg_index.push(r.leg_index);
-        }
-        let frame = dataframe(
-            py,
-            &[
-                (
-                    "payment_date",
-                    datetime_column(py, payment_date.into_pyobject(py)?.into_any())?,
-                ),
-                ("type", cashflow_type.into_pyobject(py)?.into_any()),
-                ("amount", amount.into_pyobject(py)?.into_any()),
-                ("fixing", fixing.into_pyobject(py)?.into_any()),
-                (
-                    "accrual_period",
-                    accrual_period.into_pyobject(py)?.into_any(),
-                ),
-                ("currency", currency.into_pyobject(py)?.into_any()),
-                ("caplet_strike", caplet_strike.into_pyobject(py)?.into_any()),
-                (
-                    "floorlet_strike",
-                    floorlet_strike.into_pyobject(py)?.into_any(),
-                ),
-                ("leg_index", leg_index.into_pyobject(py)?.into_any()),
-            ],
-        )?;
-        let extra = pyo3::types::PyDict::new(py);
-        extra.set_item(
-            "fixing_date",
-            datetime_column(
-                py,
-                rows.iter()
-                    .map(|row| {
-                        row.coupon_details
-                            .as_ref()
-                            .and_then(|terms| terms.fixing_date())
-                            .map(|date| date.to_string())
-                    })
-                    .collect::<Vec<_>>()
-                    .into_pyobject(py)?
-                    .into_any(),
-            )?,
-        )?;
-
-        extra.set_item(
-            "accrual_start",
-            datetime_column(
-                py,
-                rows.iter()
-                    .map(|row| {
-                        row.coupon_details
-                            .as_ref()
-                            .map(|terms| terms.accrual_start().to_string())
-                    })
-                    .collect::<Vec<_>>()
-                    .into_pyobject(py)?
-                    .into_any(),
-            )?,
-        )?;
-        extra.set_item(
-            "accrual_end",
-            datetime_column(
-                py,
-                rows.iter()
-                    .map(|row| {
-                        row.coupon_details
-                            .as_ref()
-                            .map(|terms| terms.accrual_end().to_string())
-                    })
-                    .collect::<Vec<_>>()
-                    .into_pyobject(py)?
-                    .into_any(),
-            )?,
-        )?;
-        extra.set_item(
-            "market_index",
-            rows.iter()
-                .map(|row| {
-                    row.coupon_details
-                        .as_ref()
-                        .and_then(|terms| terms.market_index().map(ToString::to_string))
-                })
-                .collect::<Vec<_>>(),
-        )?;
-        extra.set_item(
-            "notional",
-            rows.iter()
-                .map(|row| row.coupon_details.as_ref().map(|terms| terms.notional()))
-                .collect::<Vec<_>>(),
-        )?;
-        extra.set_item(
-            "rate",
-            rows.iter()
-                .map(|row| row.coupon_details.as_ref().and_then(|terms| terms.rate()))
-                .collect::<Vec<_>>(),
-        )?;
-        extra.set_item(
-            "spread",
-            rows.iter()
-                .map(|row| row.coupon_details.as_ref().and_then(|terms| terms.spread()))
-                .collect::<Vec<_>>(),
-        )?;
-        extra.set_item(
-            "day_counter",
-            rows.iter()
-                .map(|row| {
-                    row.coupon_details
-                        .as_ref()
-                        .map(|terms| format!("{:?}", terms.day_counter()))
-                })
-                .collect::<Vec<_>>(),
-        )?;
-        extra.set_item(
-            "overnight_conventions",
-            rows.iter()
-                .map(|row| {
-                    row.coupon_details.as_ref().and_then(|terms| {
-                        terms
-                            .overnight_conventions()
-                            .map(|conventions| format!("{conventions:?}"))
-                    })
-                })
-                .collect::<Vec<_>>(),
-        )?;
-        extra.set_item(
-            "payoff",
-            rows.iter()
-                .map(|row| {
-                    row.coupon_details
-                        .as_ref()
-                        .and_then(|terms| terms.payoff().map(|payoff| format!("{payoff:?}")))
-                })
-                .collect::<Vec<_>>(),
-        )?;
-        Ok(Some(frame.call_method("assign", (), Some(&extra))?))
+        let mut columns = payment_columns(py, rows)?;
+        columns.extend(coupon_columns(py, rows)?);
+        dataframe(py, &columns).map(Some)
     }
 
     fn __repr__(&self) -> String {
@@ -596,5 +549,23 @@ impl EvaluationResults {
             self.sensitivities.is_some(),
             self.cashflows.is_some(),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use pyo3::Python;
+    use quantsupport::prelude::SensitivityMap;
+
+    use super::sensitivity_pairs;
+
+    #[test]
+    fn incomplete_native_risk_rows_are_rejected_before_conversion() {
+        Python::initialize();
+        let missing_value = SensitivityMap::default().with_instrument_keys(&["SOFR".into()]);
+        let missing_label = SensitivityMap::default().with_exposure(&[1.0]);
+        for invalid in [missing_value, missing_label] {
+            assert!(sensitivity_pairs(&invalid).is_err());
+        }
     }
 }

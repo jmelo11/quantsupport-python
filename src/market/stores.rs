@@ -3,21 +3,22 @@
 //! Typed Python constructors wrap the library's native market definitions.
 //! Serialized inputs remain available through `from_dict` and `from_dict_list`.
 
-use crate::common::conversion::{
-    extract_currency, extract_date, extract_day_counter, extract_interpolator,
-    extract_market_index, from_py, qs_err,
-};
-use pyo3::prelude::*;
+use pyo3::{pyclass, pymethods, Bound, IntoPyObject, PyAny, PyResult, Python};
 use quantsupport::prelude::{
     CreditCurveConfiguration as QsCreditCurveConfiguration,
-    CurveConfiguration as QsCurveConfiguration, DayCounter, FixingStore as QsFixingStore,
-    FxRateRecord, FxStore as QsFxStore, InstrumentType, Interpolator,
+    CurveConfiguration as QsCurveConfiguration, DayCounter, FXRateRecord, FXStore,
+    FixingStore as QsFixingStore, InstrumentType, Interpolator,
     PricerConfiguration as QsPricerConfiguration, PricerImplementation, QuoteStore as QsQuoteStore,
     QuoteStoreRecords, Recorded, SimulationConfiguration as QsSimulationConfiguration,
     VolatilityCubeConfiguration as QsVolatilityCubeConfiguration,
     VolatilitySurfaceConfiguration as QsVolatilitySurfaceConfiguration,
 };
 use serde::de::DeserializeOwned;
+
+use crate::common::conversion::{
+    extract_currency, extract_date, extract_day_counter, extract_interpolator,
+    extract_market_index, from_py, qs_err,
+};
 
 /// Accepts a JSON value that is either a list of `T`, a single `T`, or an
 /// object wrapping a single list (e.g. `{"curve_specs": [...]}`).
@@ -430,7 +431,7 @@ impl FixingStore {
 #[pyclass(module = "quantsupport", name = "FxStore", from_py_object)]
 #[derive(Clone, Default)]
 pub struct FxStore {
-    pub inner: QsFxStore,
+    pub inner: FXStore,
 }
 
 #[pymethods]
@@ -444,9 +445,9 @@ impl FxStore {
     /// Builds an FX store from a list of rate records.
     #[staticmethod]
     fn from_dict(obj: &Bound<'_, PyAny>) -> PyResult<Self> {
-        let records: Vec<FxRateRecord> = from_py(obj, "fx rates")?;
+        let records: Vec<FXRateRecord> = from_py(obj, "fx rates")?;
         Ok(Self {
-            inner: QsFxStore::from_records(records),
+            inner: FXStore::from_records(records),
         })
     }
 

@@ -1,6 +1,6 @@
 //! Typed loan terms with the same serialization as the native contracts.
 
-use pyo3::prelude::*;
+use pyo3::{pyclass, pymethods, Bound, PyAny, PyResult, Python};
 use quantsupport::prelude::{
     LoanRepaymentStructure as QsLoanRepaymentStructure,
     PrepaymentModelConfiguration as QsPrepaymentModelConfiguration,
@@ -20,8 +20,9 @@ pub struct LoanRepaymentStructure {
 impl LoanRepaymentStructure {
     /// Contractual principal schedule from level initial instalments.
     ///
-    /// Uses actual accrual fractions and the initial amortization rate. Principal
-    /// stays fixed after construction even when floating observations change.
+    /// The initial amortization rate and coupon accrual fractions determine
+    /// contractual principal. The pricer recalculates projected instalments
+    /// at each reset while preserving the original contract.
     #[staticmethod]
     fn french() -> Self {
         Self {
@@ -71,12 +72,13 @@ impl PrepaymentModelConfiguration {
     /// Constant annual conditional prepayment rate.
     ///
     /// ``cpr`` is a decimal fraction in [0, 1], validated when constructing a Loan.
-    /// The pricer converts it to the interval probability and applies it after
-    /// scheduled principal: ``1 - (1 - cpr)**year_fraction``.
+    /// After scheduled principal, the pricer applies ``1 - (1 - cpr)**year_fraction``
+    /// to the balance. A full month uses 1/12 of a year. Other intervals use
+    /// the coupon's contractual accrual fraction.
     #[staticmethod]
     fn constant_annual_cpr(cpr: f64) -> Self {
         Self {
-            inner: QsPrepaymentModelConfiguration::Cpr(cpr),
+            inner: QsPrepaymentModelConfiguration::CPR(cpr),
         }
     }
 
@@ -92,7 +94,7 @@ impl PrepaymentModelConfiguration {
             .map(|(date, cpr)| Ok((extract_date(&date)?, cpr)))
             .collect::<PyResult<Vec<_>>>()?;
         Ok(Self {
-            inner: QsPrepaymentModelConfiguration::CprCurve(points),
+            inner: QsPrepaymentModelConfiguration::CPRCurve(points),
         })
     }
 

@@ -2,10 +2,10 @@
 //! pricing context: bootstrapped discount curves, volatility surfaces and
 //! cubes, and Monte Carlo simulations.
 
-use pyo3::prelude::*;
+use pyo3::{pyclass, pymethods, Bound, IntoPyObject, PyAny, PyResult, Python};
 use quantsupport::prelude::{
-    DiscountCurveElement, MonteCarloSimulationElement, VolatilityCubeElement,
-    VolatilitySurfaceElement,
+    DiscountCurveElement, HullWhiteCalibrationRecord, MonteCarloSimulationElement,
+    VolatilityCubeElement, VolatilitySurfaceElement,
 };
 
 use crate::common::conversion::{
@@ -55,7 +55,7 @@ impl DiscountCurve {
             .value())
     }
 
-    /// Forward rate between two dates (default Simple / Annual).
+    /// Forward rate on the curve's day-count basis (default Simple / Annual).
     #[pyo3(signature = (start, end, compounding = None, frequency = None))]
     fn forward_rate(
         &self,
@@ -290,51 +290,65 @@ pub struct Simulation {
 #[pymethods]
 impl Simulation {
     /// Hull-White calibration records as a DataFrame, or `None` for an uncalibrated model.
-    /// Columns include market/model prices, sigma and the signed price error.
+    /// Distinguish the independent expiry fit from repricing with the full sigma schedule.
     fn calibration_diagnostics<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyAny>>> {
         let Some(quality) = self.element.calibration_quality() else {
             return Ok(None);
         };
-        let records = &quality.records;
-        let identifiers: Vec<_> = records.iter().map(|r| r.identifier.clone()).collect();
-        let expiries: Vec<_> = records.iter().map(|r| r.expiry.to_string()).collect();
+        let records = quality.records();
+        let identifiers: Vec<_> = records
+            .iter()
+            .map(HullWhiteCalibrationRecord::identifier)
+            .collect();
+        let expiries: Vec<_> = records
+            .iter()
+            .map(|record| record.expiry().to_string())
+            .collect();
         let mut columns = vec![
             ("identifier", identifiers.into_pyobject(py)?.into_any()),
             ("expiry", expiries.into_pyobject(py)?.into_any()),
         ];
-        for (name, values) in [
-            ("t", records.iter().map(|r| r.t).collect::<Vec<_>>()),
-            ("big_t", records.iter().map(|r| r.big_t).collect()),
-            ("market_vol", records.iter().map(|r| r.market_vol).collect()),
+        let values = |field: fn(&HullWhiteCalibrationRecord) -> f64| {
+            records.iter().map(field).collect::<Vec<_>>()
+        };
+        for (name, column) in [
+            ("t", values(HullWhiteCalibrationRecord::t)),
+            ("big_t", values(HullWhiteCalibrationRecord::big_t)),
+            ("market_vol", values(HullWhiteCalibrationRecord::market_vol)),
             (
                 "market_price",
-                records.iter().map(|r| r.market_price).collect(),
+                values(HullWhiteCalibrationRecord::market_price),
             ),
             (
                 "model_price",
-                records.iter().map(|r| r.model_price).collect(),
+                values(HullWhiteCalibrationRecord::model_price),
             ),
             (
                 "calibrated_sigma",
-                records.iter().map(|r| r.calibrated_sigma).collect(),
+                values(HullWhiteCalibrationRecord::calibrated_sigma),
             ),
             (
                 "forward_rate",
-                records.iter().map(|r| r.forward_rate).collect(),
+                values(HullWhiteCalibrationRecord::forward_rate),
             ),
             (
                 "effective_strike",
-                records.iter().map(|r| r.effective_strike).collect(),
+                values(HullWhiteCalibrationRecord::effective_strike),
             ),
             (
                 "price_error",
-                records
-                    .iter()
-                    .map(|r| r.model_price - r.market_price)
-                    .collect(),
+                values(|record| record.model_price() - record.market_price()),
+            ),
+            (
+                "schedule_price",
+                values(HullWhiteCalibrationRecord::schedule_price),
+            ),
+            (
+                "schedule_residual",
+                values(HullWhiteCalibrationRecord::schedule_residual),
             ),
         ] {
-            columns.push((name, values.into_pyobject(py)?.into_any()));
+            columns.push((name, column.into_pyobject(py)?.into_any()));
         }
         dataframe(py, &columns).map(Some)
     }

@@ -90,13 +90,13 @@ class Side:
     @staticmethod
     def parse(s: str) -> Side:
         """Parses a side; accepts `"LongReceive"`/`"Long"`/`"Receive"` and
-        `"PayShort"`/`"Pay"`/`"Short"`.
+        `"ShortPay"`/`"Pay"`/`"Short"`.
 
         Parameters
         ----------
         s : str
             Case-insensitive side name or alias: LongReceive, Long, Receive,
-            PayShort, Pay, or Short.
+            ShortPay, Pay, or Short.
 
         Returns
         -------
@@ -106,7 +106,7 @@ class Side:
         ...
 
     def sign(self) -> float:
-        """Cashflow sign: +1 for `LongReceive`, -1 for `PayShort`.
+        """Cashflow sign: +1 for `LongReceive`, -1 for `ShortPay`.
 
         Returns
         -------
@@ -115,7 +115,7 @@ class Side:
         """
         ...
     LongReceive: Final[Side]
-    PayShort: Final[Side]
+    ShortPay: Final[Side]
 
 @final
 class OptionType:
@@ -269,8 +269,9 @@ class LoanRepaymentStructure:
         Returns
         -------
         LoanRepaymentStructure
-            French principal schedule based on the initial amortization rate;
-            subsequent floating-rate changes do not rebuild principal.
+            The initial amortization rate determines contractual principal.
+            At each reset the pricer recalculates projected instalments over
+            the remaining term without modifying the contract.
         """
         ...
 
@@ -362,7 +363,8 @@ class PrepaymentModelConfiguration:
         cpr : float
             Annual conditional prepayment rate as a finite decimal fraction
             in [0, 1], validated by Loan construction. Interval prepayment
-            probability is ``1 - (1 - cpr)**year_fraction``.
+            probability is ``1 - (1 - cpr)**year_fraction``. One full month uses
+            1/12 of a year. Other intervals use the coupon's accrual fraction.
 
         Returns
         -------
@@ -1521,7 +1523,8 @@ class FixedRateBond(Instrument):
     payment_structure : PaymentStructure or str, optional
         Principal schedule: Bullet, EqualPayments, EqualRedemptions, Zero, or
         Other enum/name. Default None uses Bullet; native construction checks
-        whether the requested schedule is supported.
+        whether the requested schedule is supported. EqualPayments uses simple
+        coupon interest on the outstanding balance and the actual schedule.
     calendar : Calendar or str, optional
         Schedule holiday calendar or serialized name. Default None leaves the
         native schedule builder's calendar unchanged.
@@ -1730,6 +1733,44 @@ class InterestRate:
     @property
     def frequency(self) -> Frequency:
         """Read-only compounding frequency used by the rate convention."""
+        ...
+
+    @staticmethod
+    def implied_rate(
+        compound_factor: float,
+        start: _DateLike,
+        end: _DateLike,
+        day_counter: DayCounter | str | None = ...,
+        compounding: Compounding | str | None = ...,
+        frequency: Frequency | str | None = ...,
+    ) -> InterestRate:
+        """Recover an annual rate from the accumulation factor between two dates.
+
+        Parameters
+        ----------
+        compound_factor : float
+            Positive, finite ratio of ending principal plus interest to starting principal.
+        start : Date or datetime.date or str
+            First accrual date.
+        end : Date or datetime.date or str
+            Last accrual date. A zero year fraction requires a unit factor.
+        day_counter : DayCounter or str, optional
+            Day count used to measure the accrual fraction. Defaults to Actual360.
+        compounding : Compounding or str, optional
+            Quotation convention for the returned rate. Defaults to Simple.
+        frequency : Frequency or str, optional
+            Number of compounding periods per year. Defaults to Annual.
+
+        Returns
+        -------
+        InterestRate
+            Annual decimal rate with the requested conventions.
+
+        Raises
+        ------
+        QuantSupportError
+            For an invalid factor, time interval or periodic frequency.
+        """
         ...
 
     def compound_factor(self, start: _DateLike, end: _DateLike) -> float:
@@ -2136,8 +2177,9 @@ class FloatingRateCoupon:
     Parameters
     ----------
     index : MarketIndex or str
-        Index used by the pricer to resolve historical fixings and future forwards;
-        serialized strings use the native index representation.
+        Interest rate index used to resolve fixings and project forwards.
+        A non-rate index raises ``QuantSupportValueError`` even if you supply
+        an explicit accrual day count.
     spread : float, optional
         Finite annual decimal spread added to the index; default 0.0.
     day_counter : DayCounter or str, optional
@@ -2333,7 +2375,8 @@ class OptionEmbeddedCoupon:
             Single-key OptionEmbeddedCoupon-tagged constructor terms, including
             the native payoff tree, as returned by ``to_dict()``. Legacy tagged
             floating terms with cap/floor bounds are accepted when they decode
-            to an option-embedded coupon.
+            to an option-embedded coupon. An explicit ``day_counter`` sets
+            the accrual basis independently of the index convention.
 
         Returns
         -------
@@ -2542,11 +2585,6 @@ class CallScheduleEntry:
     @property
     def start_date(self) -> Date:
         """Inclusive first exercise date."""
-        ...
-
-    @property
-    def date(self) -> Date:
-        """Issuer call date."""
         ...
 
     @property
@@ -3084,7 +3122,8 @@ class FxForward(Instrument):
         forward_points to be supplied.
     forward_points : float, optional
         Agreed forward-minus-spot price difference in the pair's quoted price
-        units, not an annual rate. Default None leaves points unset.
+        units. Points alone cannot determine a position value. Supply the
+        outright forward_price using the original dealing spot.
     day_counter : DayCounter or str, optional
         Forward time basis. Default None resolves to Actual360 in the native builder.
     fixing_date : Date or datetime.date or str, optional
@@ -3092,7 +3131,8 @@ class FxForward(Instrument):
         the wrapper builds an NDF only when settlement_currency is also supplied.
     settlement_currency : Currency or str, optional
         NDF cash settlement currency enum or alphabetic code. Default None;
-        if either NDF field is absent, the wrapper builds a deliverable forward.
+        supply both NDF fields or omit both for a deliverable forward.
+        The settlement currency must be one of the two currencies in the pair.
     """
 
     def __new__(
@@ -3105,7 +3145,7 @@ class FxForward(Instrument):
         forward_points: Any | None = ...,
         day_counter: DayCounter | str | None = ...,
         fixing_date: _DateLike | None = ...,
-        settlement_currency: Any | None = ...,
+        settlement_currency: _CurrencyLike | None = ...,
     ) -> Self: ...
     def __repr__(self) -> str: ...
     @classmethod
@@ -3117,8 +3157,8 @@ class FxForward(Instrument):
         obj : Mapping[str, Any]
             FxForward constructor keywords: identifier, delivery_date,
             base_currency, quote_currency, and optional quote/day-count/NDF
-            fields. Supply forward_price or forward_points for native pricing
-            construction; both NDF fields are needed for non-deliverable settlement.
+            fields. Supply the original outright forward price for valuation
+            and both NDF fields for non-deliverable settlement.
 
         Returns
         -------
@@ -3509,6 +3549,9 @@ class CapFloor(Instrument):
         supplied as an enum or case-insensitive name.
     frequency : Frequency or str, optional
         Optionlet/accrual interval; default None resolves to Quarterly.
+    day_counter : DayCounter or str, optional
+        Day count used for the optionlet payoff accrual. Defaults to the reference
+        index day count. Forward rates always use the index's rate convention.
     """
 
     def __new__(
@@ -3522,6 +3565,7 @@ class CapFloor(Instrument):
         market_index: _IndexLike,
         cap_floor_type: CapFloorType | str,
         frequency: Frequency | str | None = ...,
+        day_counter: DayCounter | str | None = ...,
     ) -> Self: ...
     def __repr__(self) -> str: ...
     @classmethod
@@ -3541,6 +3585,11 @@ class CapFloor(Instrument):
         Self
             Cap/floor strip constructed through cls, preserving subclasses.
         """
+        ...
+
+    @property
+    def day_counter(self) -> DayCounter | None:
+        """Explicit payoff accrual day count, or None to use the index default."""
         ...
 
     @property
@@ -3630,6 +3679,9 @@ class CapletFloorlet(Instrument):
     payoff_type : CapletFloorletType or str
         Caplet (positive rate-minus-strike) or Floorlet (positive strike-minus-rate),
         as an enum or case-insensitive name.
+    day_counter : DayCounter or str, optional
+        Day count used for the optionlet payoff accrual. Defaults to the reference
+        index day count. Forward rates always use the index's rate convention.
     """
 
     def __new__(
@@ -3643,6 +3695,7 @@ class CapletFloorlet(Instrument):
         currency: _CurrencyLike,
         market_index: _IndexLike,
         payoff_type: CapletFloorletType | str,
+        day_counter: DayCounter | str | None = ...,
     ) -> Self: ...
     def __repr__(self) -> str: ...
     @classmethod
@@ -3662,6 +3715,11 @@ class CapletFloorlet(Instrument):
         Self
             Single-period rate option constructed through cls.
         """
+        ...
+
+    @property
+    def day_counter(self) -> DayCounter | None:
+        """Explicit payoff accrual day count, or None to use the index default."""
         ...
 
     @property
@@ -3861,11 +3919,6 @@ class ScriptedProduct:
     @property
     def name(self) -> str:
         """Product name."""
-        ...
-
-    @property
-    def identifier(self) -> str:
-        """Product identifier (an alias for name)."""
         ...
 
     def keys(self) -> list[str]:
@@ -4355,7 +4408,8 @@ class MakeFixedRateBond(MakeInstrument[FixedRateBond]):
         payment_structure : PaymentStructure | str | None
             Principal schedule: Bullet, EqualPayments, EqualRedemptions, Zero, or
             Other enum/name. Default None uses Bullet; native construction checks
-            whether the requested schedule is supported.
+            whether the requested schedule is supported. EqualPayments uses simple
+            coupon interest on the outstanding balance and the actual schedule.
         calendar : Calendar | str | None
             Schedule holiday calendar or serialized name. Default None leaves the
             native schedule builder's calendar unchanged.
@@ -4800,7 +4854,7 @@ class MakeFxForward(MakeInstrument[FxForward]):
         forward_points: Any | None = ...,
         day_counter: DayCounter | str | None = ...,
         fixing_date: _DateLike | None = ...,
-        settlement_currency: Any | None = ...,
+        settlement_currency: _CurrencyLike | None = ...,
         delivery_tenor: _PeriodLike | None = ...,
     ) -> Self:
         """Stores copied construction parameters.
@@ -4822,15 +4876,17 @@ class MakeFxForward(MakeInstrument[FxForward]):
             forward_points to be supplied.
         forward_points : Any | None
             Agreed forward-minus-spot price difference in the pair's quoted price
-            units, not an annual rate. Default None leaves points unset.
+            units. Points alone cannot determine a position value. Supply the
+            outright forward_price using the original dealing spot.
         day_counter : DayCounter | str | None
             Forward time basis. Default None resolves to Actual360 in the native builder.
         fixing_date : _DateLike | None
             NDF observation date, no later than delivery_date. Default None;
             the wrapper builds an NDF only when settlement_currency is also supplied.
-        settlement_currency : Any | None
+        settlement_currency : _CurrencyLike | None
             NDF cash settlement currency enum or alphabetic code. Default None;
-            if either NDF field is absent, the wrapper builds a deliverable forward.
+            supply both NDF fields or omit both for a deliverable forward.
+            The settlement currency must be one of the two currencies in the pair.
         delivery_tenor : _PeriodLike | None
             Delivery offset from the context evaluation date. Omitted or None leaves this input unset.
         """
@@ -5117,6 +5173,7 @@ class MakeCapFloor(MakeInstrument[CapFloor]):
         market_index: _IndexLike,
         cap_floor_type: CapFloorType | str,
         frequency: Frequency | str | None = ...,
+        day_counter: DayCounter | str | None = ...,
         start_tenor: _PeriodLike | None = ...,
         tenor: _PeriodLike | None = ...,
     ) -> Self:
@@ -5144,6 +5201,9 @@ class MakeCapFloor(MakeInstrument[CapFloor]):
             supplied as an enum or case-insensitive name.
         frequency : Frequency | str | None
             Optionlet/accrual interval; default None resolves to Quarterly.
+        day_counter : DayCounter | str | None
+            Payoff accrual convention, defaulting to the reference index day count.
+            The index convention still determines the annualized forward rate.
         start_tenor : _PeriodLike | None
             Start offset from the context evaluation date. Omitted or None leaves this input unset.
         tenor : _PeriodLike | None
@@ -5177,6 +5237,7 @@ class MakeCapletFloorlet(MakeInstrument[CapletFloorlet]):
         currency: _CurrencyLike,
         market_index: _IndexLike,
         payoff_type: CapletFloorletType | str,
+        day_counter: DayCounter | str | None = ...,
         start_tenor: _PeriodLike | None = ...,
         tenor: _PeriodLike | None = ...,
         fixing_tenor: _PeriodLike | None = ...,
@@ -5212,6 +5273,9 @@ class MakeCapletFloorlet(MakeInstrument[CapletFloorlet]):
         payoff_type : CapletFloorletType | str
             Caplet (positive rate-minus-strike) or Floorlet (positive strike-minus-rate),
             as an enum or case-insensitive name.
+        day_counter : DayCounter | str | None
+            Payoff accrual convention, defaulting to the reference index day count.
+            The index convention still determines the annualized forward rate.
         start_tenor : _PeriodLike | None
             Start offset from the context evaluation date. Omitted or None leaves this input unset.
         tenor : _PeriodLike | None
@@ -5563,7 +5627,7 @@ class MakeTrade(MakeInstrument[_pricing.Trade]):
             trade_tenor, defaulting to 0D when both inputs are omitted.
         side : Side | str | None
             Direction, defaulting to Side.LongReceive when None. Strings accept
-            LongReceive, Long, Receive, PayShort, Pay, or Short, case-insensitively.
+            LongReceive, Long, Receive, ShortPay, Pay, or Short, case-insensitively.
             Use side, not a negative amount, to reverse a position.
         notional : float | None
             Finite non-negative position amount in the instrument's notional currency.

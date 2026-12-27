@@ -64,6 +64,35 @@ def _kernel_identity(manager):
         probe.stop_channels()
 
 
+def _check_kernel(manager, kernel, expected):
+    """Check that the selected kernel can run the examples before the first cell."""
+    actual = _kernel_identity(manager)
+    if kernel is None and actual != expected:
+        raise RuntimeError(
+            "Notebook kernel does not match the runner environment.\n"
+            f"Runner: {expected}\nKernel: {actual}"
+        )
+    if not all(
+        actual.get(name) for name in ("FixedRateCoupon", "Shock", "Calendar_TARGET")
+    ):
+        raise RuntimeError(
+            "The kernel has a missing or stale quantsupport binding. Build/install "
+            "the current checkout in the intended environment, then invoke its "
+            "Python executable without resolving the virtualenv symlink.\n"
+            f"Kernel: {actual}"
+        )
+    print(
+        f"Kernel: {actual['executable']}; "
+        f"quantsupport {actual.get('quantsupport_version', 'unavailable')} "
+        f"at {actual.get('quantsupport_file', 'unavailable')}; "
+        f"FixedRateCoupon={actual.get('FixedRateCoupon', False)}, "
+        f"Shock={actual.get('Shock', False)}, "
+        f"Calendar.TARGET={actual.get('Calendar_TARGET', False)}",
+        flush=True,
+    )
+    return actual
+
+
 def execute_notebook(path, *, kernel=None, timeout=600, output=None):
     """Execute a notebook in its directory and return the number of code cells.
 
@@ -98,30 +127,7 @@ def execute_notebook(path, *, kernel=None, timeout=600, output=None):
             cwd=str(path.parent),
             extra_arguments=["--HistoryManager.hist_file=:memory:"],
         )
-        actual = _kernel_identity(manager)
-        if kernel is None and actual != expected:
-            raise RuntimeError(
-                "Notebook kernel does not match the runner environment.\n"
-                f"Runner: {expected}\nKernel: {actual}"
-            )
-        if not all(
-            actual.get(name) for name in ("FixedRateCoupon", "Shock", "Calendar_TARGET")
-        ):
-            raise RuntimeError(
-                "The kernel has a missing or stale quantsupport binding. Build/install "
-                "the current checkout in the intended environment, then invoke its "
-                "Python executable without resolving the virtualenv symlink.\n"
-                f"Kernel: {actual}"
-            )
-        print(
-            f"Kernel: {actual['executable']}; "
-            f"quantsupport {actual.get('quantsupport_version', 'unavailable')} "
-            f"at {actual.get('quantsupport_file', 'unavailable')}; "
-            f"FixedRateCoupon={actual.get('FixedRateCoupon', False)}, "
-            f"Shock={actual.get('Shock', False)}, "
-            f"Calendar.TARGET={actual.get('Calendar_TARGET', False)}",
-            flush=True,
-        )
+        actual = _check_kernel(manager, kernel, expected)
         client.execute()
         final_identity = _kernel_identity(manager)
         if final_identity != actual:
@@ -145,8 +151,8 @@ def execute_notebook(path, *, kernel=None, timeout=600, output=None):
     return sum(cell.cell_type == "code" for cell in notebook.cells)
 
 
-def main():
-    """Run selected notebooks/scopes, optionally saving outputs as the CLI directs.
+def _parse_arguments():
+    """Read the notebook selectors, kernel and output options.
 
     Paths are relative to the examples directory. Omitted selectors run all
     binding studies. Overlapping selections are deduplicated and checkpoints skipped.
@@ -180,28 +186,39 @@ def main():
     arguments = parser.parse_args()
     if arguments.timeout <= 0:
         parser.error("--timeout must be a positive number of seconds")
-    paths = []
-    for selector in arguments.notebooks or [""]:
+    return parser, arguments
+
+
+def _select_notebooks(selectors):
+    """Resolve each tutorial once, in selection order, skipping checkpoints."""
+    paths = {}
+    for selector in selectors or [""]:
         selected = (EXAMPLES / selector).resolve()
         if not selected.is_relative_to(EXAMPLES):
-            parser.error("Select a notebook inside the Python examples")
-        if selected.is_dir():
-            paths.extend(
-                sorted(
-                    path
-                    for path in selected.rglob("*.ipynb")
-                    if ".ipynb_checkpoints" not in path.parts
-                )
-            )
-        elif selected.is_file() and selected.suffix == ".ipynb":
-            paths.append(selected)
-        else:
-            parser.error(f"Notebook or scope directory does not exist: {selected}")
-    paths = list(dict.fromkeys(path.resolve() for path in paths))
+            raise ValueError("Select a notebook inside the Python examples")
+        candidates = sorted(selected.rglob("*.ipynb")) if selected.is_dir() else [selected]
+        for candidate in candidates:
+            if ".ipynb_checkpoints" in candidate.parts:
+                continue
+            path = candidate.resolve()
+            if not path.is_relative_to(EXAMPLES):
+                raise ValueError("Select a notebook inside the Python examples")
+            if not path.is_file() or path.suffix != ".ipynb":
+                raise ValueError(f"Notebook or scope directory does not exist: {selector}")
+            paths[path] = None
+    if not paths:
+        raise ValueError("No notebooks found in the selected folders")
+    return list(paths)
+
+
+def main():
+    """Execute the selected notebooks and save outputs only when requested."""
+    parser, arguments = _parse_arguments()
+    try:
+        paths = _select_notebooks(arguments.notebooks)
+    except ValueError as error:
+        parser.error(str(error))
     for path in paths:
-        path = path.resolve()
-        if not path.is_file() or path.suffix != ".ipynb":
-            parser.error(f"Notebook does not exist: {path}")
         label = str(path.relative_to(EXAMPLES))
         print(f"Executing {label} ...", flush=True)
         output = path if arguments.write else None

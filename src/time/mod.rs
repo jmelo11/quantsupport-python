@@ -6,15 +6,17 @@ pub mod imm;
 pub mod schedule;
 pub use datetime::DateTime;
 
-use pyo3::prelude::*;
-use pyo3::types::PyDate;
-use pyo3::IntoPyObjectExt;
-use quantsupport::prelude::{
-    Calendar as QsCalendar, Date as QsDate, ImplCalendar, IsCalendar, Period as QsPeriod,
+use pyo3::{
+    pyclass, pymethods,
+    types::{PyAnyMethods, PyDate},
+    Bound, IntoPyObjectExt, Py, PyAny, PyResult, Python,
 };
-
+use quantsupport::prelude::{
+    Calendar as QsCalendar, Chile, ChileMarket, Date as QsDate, ImplCalendar, IsCalendar,
+    Period as QsPeriod,
+};
 use quantsupport::time::calendars::{
-    australia::Australia, brazil::Brazil, canada::Canada, chile::Chile, china::China,
+    australia::Australia, brazil::Brazil, canada::Canada, china::China, colombia::Colombia,
     denmark::Denmark, japan::Japan, jointcalendar::JointCalendar, newzealand::NewZealand,
     norway::Norway, nullcalendar::NullCalendar, southafrica::SouthAfrica, southkorea::SouthKorea,
     sweden::Sweden, switzerland::Switzerland, target::TARGET, unitedkingdom::UnitedKingdom,
@@ -294,7 +296,7 @@ impl Calendar {
     #[classattr]
     fn Switzerland() -> Self {
         Self {
-            inner: QsCalendar::Switzerland(Switzerland::new()),
+            inner: QsCalendar::Switzerland(Switzerland::default()),
         }
     }
     /// Creates the NewZealand calendar with an optional typed market variant.
@@ -316,21 +318,21 @@ impl Calendar {
     #[classattr]
     fn Norway() -> Self {
         Self {
-            inner: QsCalendar::Norway(Norway::new()),
+            inner: QsCalendar::Norway(Norway::default()),
         }
     }
     /// The Sweden business-day calendar.
     #[classattr]
     fn Sweden() -> Self {
         Self {
-            inner: QsCalendar::Sweden(Sweden::new()),
+            inner: QsCalendar::Sweden(Sweden::default()),
         }
     }
     /// The Denmark business-day calendar.
     #[classattr]
     fn Denmark() -> Self {
         Self {
-            inner: QsCalendar::Denmark(Denmark::new()),
+            inner: QsCalendar::Denmark(Denmark::default()),
         }
     }
     /// Creates the SouthKorea calendar with an optional typed market variant.
@@ -352,7 +354,7 @@ impl Calendar {
     #[classattr]
     fn SouthAfrica() -> Self {
         Self {
-            inner: QsCalendar::SouthAfrica(SouthAfrica::new()),
+            inner: QsCalendar::SouthAfrica(SouthAfrica::default()),
         }
     }
     /// Creates the China calendar with an optional typed market variant.
@@ -389,19 +391,36 @@ impl Calendar {
     #[classattr]
     fn UnitedKingdom() -> Self {
         Self {
-            inner: QsCalendar::UnitedKingdom(UnitedKingdom::new()),
+            inner: QsCalendar::UnitedKingdom(UnitedKingdom::default()),
         }
     }
     #[classattr]
     fn Japan() -> Self {
         Self {
-            inner: QsCalendar::Japan(Japan::new()),
+            inner: QsCalendar::Japan(Japan::default()),
         }
     }
+    /// Santiago Stock Exchange trading calendar.
     #[classattr]
     fn Chile() -> Self {
         Self {
             inner: QsCalendar::Chile(Chile::default()),
+        }
+    }
+
+    /// Chilean banking calendar for ICP observations.
+    #[classattr]
+    fn ChileBanking() -> Self {
+        Self {
+            inner: QsCalendar::Chile(Chile::new(ChileMarket::Banking)),
+        }
+    }
+
+    /// Bolsa de Valores de Colombia (BVC) trading calendar.
+    #[classattr]
+    fn Colombia() -> Self {
+        Self {
+            inner: QsCalendar::Colombia(Colombia::default()),
         }
     }
 
@@ -410,14 +429,16 @@ impl Calendar {
     /// Parameters
     /// ----------
     /// market : UnitedStatesMarket, optional
-    ///     Defaults to Sofr.
+    ///     Defaults to SOFR.
     #[staticmethod]
     #[pyo3(signature = (market = None))]
     fn UnitedStates(market: Option<UnitedStatesMarket>) -> Self {
         Self {
-            inner: QsCalendar::UnitedStates(UnitedStates::new(
-                market.unwrap_or(UnitedStatesMarket::Sofr).into(),
-            )),
+            inner: QsCalendar::UnitedStates(
+                market
+                    .map(|market| UnitedStates::new(market.into()))
+                    .unwrap_or_default(),
+            ),
         }
     }
     /// Brazil calendar for the selected market.
@@ -489,8 +510,8 @@ impl Calendar {
         Ok(calendar)
     }
 
-    /// Returns a separate calendar with a native removed-holiday override.
-    /// Added holidays take precedence if both override sets contain the date.
+    /// Returns a copy that treats the date as a business day and clears any
+    /// previous local closure for that date.
     fn with_removed_holiday(&self, date: &Bound<'_, PyAny>) -> PyResult<Self> {
         let mut calendar = self.clone();
         calendar.inner.remove_holiday(calendar_date(date)?);
@@ -635,10 +656,19 @@ fn calendar_date(value: &Bound<'_, PyAny>) -> PyResult<QsDate> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use pyo3::types::PyDict;
+    use pyo3::{
+        types::{PyAnyMethods, PyDict, PyDictMethods},
+        PyResult, Python,
+    };
     use quantsupport::time::calendars::{
         brazil::Market as BrMarket, unitedstates::Market as UsMarket,
+    };
+
+    use super::{
+        qs_err, Australia, Brazil, BrazilMarket, Calendar, Canada, Chile, ChileMarket, China,
+        Colombia, Denmark, Japan, JointCalendar, NewZealand, Norway, NullCalendar, QsCalendar,
+        SouthAfrica, SouthKorea, Sweden, Switzerland, UnitedKingdom, UnitedStates,
+        UnitedStatesMarket, WeekendsOnly, TARGET,
     };
 
     #[test]
@@ -661,9 +691,10 @@ mod tests {
                 QsCalendar::NullCalendar(NullCalendar::new()),
                 QsCalendar::WeekendsOnly(WeekendsOnly::new()),
                 QsCalendar::TARGET(TARGET::new()),
-                QsCalendar::UnitedKingdom(UnitedKingdom::new()),
-                QsCalendar::Japan(Japan::new()),
+                QsCalendar::UnitedKingdom(UnitedKingdom::default()),
+                QsCalendar::Japan(Japan::default()),
                 QsCalendar::Chile(Chile::default()),
+                QsCalendar::Colombia(Colombia::default()),
                 QsCalendar::UnitedStates(UnitedStates::default()),
                 QsCalendar::Brazil(Brazil::default()),
                 QsCalendar::JointCalendar(JointCalendar::new(
@@ -690,6 +721,7 @@ mod tests {
                     QsCalendar::UnitedKingdom(_) => class.getattr("UnitedKingdom")?,
                     QsCalendar::Japan(_) => class.getattr("Japan")?,
                     QsCalendar::Chile(_) => class.getattr("Chile")?,
+                    QsCalendar::Colombia(_) => class.getattr("Colombia")?,
                     QsCalendar::UnitedStates(_) => class.call_method0("UnitedStates")?,
                     QsCalendar::Brazil(_) => class.call_method0("Brazil")?,
                     QsCalendar::JointCalendar(_) => {
@@ -702,14 +734,19 @@ mod tests {
                 .extract::<Calendar>()?;
                 assert_eq!(wrapped.inner, native);
             }
+            let banking = class.getattr("ChileBanking")?.extract::<Calendar>()?;
+            assert_eq!(
+                banking.inner,
+                QsCalendar::Chile(Chile::new(ChileMarket::Banking))
+            );
             for market in [
                 UsMarket::Settlement,
                 UsMarket::LiborImpact,
-                UsMarket::Nyse,
+                UsMarket::NYSE,
                 UsMarket::GovernmentBond,
-                UsMarket::Nerc,
+                UsMarket::NERC,
                 UsMarket::FederalReserve,
-                UsMarket::Sofr,
+                UsMarket::SOFR,
             ] {
                 let selector = py
                     .get_type::<UnitedStatesMarket>()

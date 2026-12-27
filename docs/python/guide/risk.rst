@@ -48,13 +48,13 @@ compares the central difference with the sum of the two sensitivities.
        target="SOFR", value=-h, shock_type=qs.ScenarioType.Absolute,
    )])
    with context:
-       base_result = context.evaluate(trade, ["Value", "Sensitivities"])
+       base_result = trade.evaluate(["Value", "Sensitivities"])
        parallel_derivative = base_result.sensitivities["value"].sum()
        with up:
-           up_value = context.evaluate(trade).price
+           up_value = trade.evaluate().price
        with down:
-           down_value = context.evaluate(trade).price
-       restored_value = context.evaluate(trade).price
+           down_value = trade.evaluate().price
+       restored_value = trade.evaluate().price
    finite_difference = (up_value - down_value) / (2 * h)
    assert math.isclose(parallel_derivative, finite_difference, rel_tol=2e-5)
    assert math.isclose(restored_value, base_result.price, abs_tol=1e-8)
@@ -75,7 +75,14 @@ How scenarios work:
 An Absolute shock adds a value in the target's units. A Relative shock
 multiplies by ``1 + value``.
 
-A target selects quotes as follows. If it equals a quote identifier, that quote
+Use ``qs.Shock.exact(identifier, 0.0001, qs.ScenarioType.Absolute)`` to
+raise a single decimal rate quote by one basis point. The complete identifier
+must match, ignoring ASCII case. Use ``shock.is_exact`` to check the mode and
+``shock.matches(identifier)`` to check each candidate. A quote store rejects
+duplicate identifiers even when their capitalization differs.
+
+The usual ``qs.Shock(target, value, shock_type)`` constructor selects quote
+families. If the target equals a quote identifier, that quote
 matches. Otherwise the target is split at underscores, and a quote matches if
 its identifier contains all of those parts (set membership, ignoring case,
 order, and repeats). So a full identifier is **not an exact-only selector**.
@@ -104,9 +111,9 @@ build the curve:
 - ``with_zero_rate_risk(grids)`` reports risk against zero rates implied by the
   curve's discount factors.
 
-Both return a ``RiskContext``. It has the usual ``evaluate()``, portfolio, and
-curve query methods. Pricing still uses the original curves and interpolation,
-so values do not change.
+Both methods return a ``RiskContext``. Inside each ``with view:`` block below,
+``trade.evaluate(requests)`` reports sensitivities in the selected basis.
+Pricing uses the original curves and interpolation, so values stay the same.
 
 This example reuses ``context``, ``reference``, and ``trade`` from
 :doc:`first-valuation`. Its zero-rate dates cover both original zero-rate
@@ -117,7 +124,7 @@ inputs, including the rate at the start of the curve.
 
    requests = [qs.Request.Value, qs.Request.Sensitivities]
    with context:
-       original = context.evaluate(trade, requests)
+       original = trade.evaluate(requests)
        projected = context.reproject_risk([
            "OIS_USD_SOFR_1Y", "OIS_USD_SOFR_10Y",
        ])
@@ -128,7 +135,7 @@ inputs, including the rate at the start of the curve.
 
    for view in [projected, zero_context]:
        with view:
-           result = view.evaluate(trade, requests)
+           result = trade.evaluate(requests)
            assert result.price == original.price
            assert set(result.sensitivities["pillar"]) == set(view.target_labels)
            print(list(zip(view.target_labels, view.target_values)))
@@ -196,19 +203,17 @@ from the repository root with a package built from this checkout:
 Portfolio aggregation
 ---------------------
 
-Two notebooks cover portfolios:
+Three notebooks show how to build a portfolio and read its reports.
 
-- :doc:`How a portfolio works <../studies/notebooks/portfolio>` covers which
-  trades a portfolio holds, position sizes, which requests it supports, and
-  currency conversion. It checks the portfolio's PV, sensitivities, and
-  payments against the individual trades, and checks rate risk by full
-  revaluation.
-- The :doc:`portfolio aggregation notebook <../studies/notebooks/portfolio-aggregation>`
-  values a six-position deposit and swap book with
-  ``context.evaluate(qs.Portfolio("PORTFOLIO", trades), requests)``, which
-  returns a standard ``EvaluationResults``. It checks the PV, every
-  sensitivity, and the totals per payment date against individual valuations.
-  It can also export five tables as CSV files.
+- :doc:`How a portfolio works <../studies/notebooks/portfolio>` introduces
+  position sizes, trade direction and supported requests. It adds a EUR
+  deposit to a USD portfolio to show how the reporting currency works.
+- :doc:`Portfolio aggregation <../studies/notebooks/portfolio-aggregation>`
+  groups payments for six deposit and swap positions. It shows how to
+  interpret weighted coupons and export the reports as CSV files.
+- :doc:`Portfolio risk <../studies/notebooks/portfolio-risk>` shows the rate
+  and volatility exposure of a swap, a bond and a caplet. It revalues the
+  portfolio under separate market shocks to report scenario P&L.
 
 A ``Portfolio`` is an ordered list of trades. The context values it with
 ``PortfolioPricer``, which supports Value, Sensitivities, and Cashflows and
@@ -223,8 +228,9 @@ effective fixing indices, and signed notionals. Compatible coupons are merged
 with weighted rates or spreads. In the notebook, the two deposits combine into
 400,000 at 5.5%. SOFR and TermSOFR3m coupons, and coupons with opposite
 directions, stay separate. ``result.cashflow_summary`` gives interest, capital,
-other, and total amounts per payment date. It does not spread interest over
-accrual periods. Sensitivities are calculated trade by trade and then added.
+other, and total amounts per payment date and currency. A fixed fee has type
+``ConstantAmount`` and contributes to ``other``. Redemptions and disbursements
+contribute to capital. Sensitivities are calculated trade by trade and then added.
 
 To combine results, value each ``Trade`` under the same market assumptions,
 then add up values and risk labels that are compatible. Two opposite positions
@@ -277,13 +283,29 @@ averages over time. Each value is in the engine's base currency at its future
 simulation date, before variation margin. The profiles are not discounted and
 are not adjustment PVs.
 
-The example below puts the swap in a netting set and runs an XVA calculation
-with variation margin. It uses only eight paths so that it runs quickly. For a
-real study, increase the path count and compare different seeds.
+The example puts the swap from :doc:`first-valuation` in a netting set with
+variation margin. XVA requires direct discount-factor inputs or the calibration
+Jacobian that maps market quotes to discount factors. The example samples the
+flat curve at two maturities, so rate risk is now per unit discount factor.
+The eight paths keep the example small. Increase the path count and compare
+different seeds before using these results in a risk report.
 
 .. code-block:: python
    :name: guide-python-xva
 
+   with context:
+       curve = context.curve("SOFR")
+       nodes = [
+           {"identifier": f"DiscountFactor_USD_SOFR_{tenor}",
+            "mid": curve.discount_factor(reference + tenor)}
+           for tenor in ("1Y", "10Y")
+       ]
+   xva_quotes = qs.QuoteStore.from_dict({
+       "reference_date": str(reference), "quotes": nodes,
+   })
+   xva_curve = qs.CurveConfiguration(
+       "SOFR", xva_quotes.identifiers(), "Actual360", "LogLinear",
+   )
    xva_configuration = qs.XvaConfig.from_dict({
        "model_configs": [{
            "market_index": "SOFR", "lambda": 0.05,
@@ -298,21 +320,22 @@ real study, increase the path count and compare different seeds.
        own_threshold=1000, minimum_transfer_amount=500,
    )
    agreement = qs.NettingSet("CLIENT-A", [trade], terms)
-   with context:
-       adjustments = context.run_xva(xva_configuration, [agreement])
+   with qs.PricingContext(xva_quotes, [xva_curve], csa_policy=policy) as xva_context:
+       adjustments = xva_context.run_xva(xva_configuration, [agreement])
    print(adjustments.xva_values)
    profile = adjustments.exposures[0].to_dataframe()
    assert (profile["ee"] - profile["epe"] - profile["ene"]).abs().max() < 1e-8
 
 ``run_xva`` calculates CVA and FVA. It does not return DVA.
 
-With a flat credit spread :math:`s_c` and recovery :math:`R`, the hazard rate is
-approximated as :math:`\lambda=s_c/(1-R)`, not :math:`\lambda=s_c`. A
-configured credit curve instead gives a bootstrapped survival curve.
+The domestic discount curve sets the time scale for rate simulation and
+calibration. With a flat credit spread :math:`s_c` and recovery :math:`R`,
+the engine uses a hazard rate of :math:`\lambda=s_c/(1-R)` on that same
+basis. A calibrated credit curve uses its own day count to interpolate
+survival probabilities.
 
-FVA uses the signed path value, not only EPE. Each time step is measured in
-ACT/365 and uses the value at the end of the step. Optional system discounting
-and the variation margin are applied in the FVA calculation. In outline,
+FVA uses the signed exposure after variation margin at the end of each
+interval. For one funding spread, the discounted adjustment is
 
 .. math::
 
@@ -321,42 +344,46 @@ and the variation margin are applied in the FVA calculation. In outline,
    D_{\mathrm{sys}}(0,t_i)\,s_f(t_i)\,
    \widetilde V_p(t_i)\,\Delta_i\right],
 
-where :math:`\widetilde V` is the value after the margin is applied.
-Variation margin changes the CVA and FVA, not the stored exposure profiles,
-which are before margin. Where configured, a funding-spread zero curve can be
-added on top of a funding index. There is no separate ``FundingSpreadCurve``
-class.
+where :math:`\widetilde V` is the signed exposure and :math:`\Delta_i` is
+the funding year fraction. A flat spread uses the domestic curve's day count.
+An implied forward spread uses the funding curve's basis, while a spread
+overlay accrues on its own basis. For a 90-day interval with a 20 bp forward
+spread on ACT/365 and a 40 bp overlay on ACT/360, the combined accrual per
+unit of exposure is ``0.002 * 90/365 + 0.004 * 90/360``.
 
-Read XVA sensitivity labels carefully:
+The stored exposure profiles show values before variation margin. Both
+CVA and FVA reflect the margin terms of the agreement.
 
-- With ``credit_index``, CVA sensitivities are with respect to the survival
-  probabilities at the credit curve's nodes. A ``CVA.<label>`` row is
-  :math:`\partial\mathrm{XVA}/\partial S(T_k)`, even when the label looks like a
-  CDS quote. It is not a sensitivity to the CDS spread, because the credit
-  curve's calibration is not included.
-- With a funding curve, FVA sensitivities (prefixed ``FVA.``) are with respect
-  to the derived funding-spread pillars, not the original funding quotes. The
-  funding curve's calibration is not included either.
-- Flat ``credit_spread`` and ``funding_spread`` parameters keep their decimal
-  rate units.
+XVA sensitivities and CDS spread risk
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Do not scale a survival-probability sensitivity as if it were a CDS-spread
-DV01. Ordinary CDS pricing calculates its sensitivities separately; read them
-on their own terms.
+``adjustments.sensitivities`` contains derivatives per unit change in the
+named parameter. With a credit curve, ``CVA.survival_per_unit`` identifies
+a survival probability at one date. With a funding index,
+``FVA.derived_forward_spread_per_unit`` identifies an implied forward spread.
+Flat credit and funding spreads use decimal annual rates.
+
+To measure CVA risk to CDS par spreads, set ``credit_index`` on the CSA and
+supply the corresponding credit curve. Call
+``context.run_xva(config, netting_sets, include_cs01=True)`` and read the
+result's ``cs01`` table. Each row gives the signed change in CVA in reporting
+currency for a one basis point increase in the named CDS quote. The projection
+uses the credit bootstrap Jacobian, holding exposure, recovery, funding and
+system discount factors fixed. The ``amount_per_bp`` column already includes
+the factor of 0.0001. Flat credit spreads have no CDS quote mapping and
+produce no rows. The default ``include_cs01=False`` leaves the table empty.
 
 System/base discount factors used in the XVA calculation are numerical
 snapshots held fixed, so they contribute no system-curve risk.
 Calibrated sigma also omits curve/strike recalibration terms.
-Treat the returned sensitivities as partial risks. Check a proposed hedge with a full market revaluation; do not
-treat a quote-like label as a full derivative with respect to that market
-quote.
+Check a proposed hedge with a full market revaluation to capture these dependencies.
 
 Thresholds, minimum transfer amount, recovery, credit and funding indices, and
 the model, path, and date grid are all economic or numerical assumptions.
-Netting-set names must be unique within one run. Fixed seeds make comparisons
-reproducible. Vary the path count and seed to check whether a change for a
-client is larger than the sampling noise. The
-:doc:`XVA notebook <../studies/notebooks/xva>` works through such a comparison.
+Netting-set names must be unique within one run. The
+:doc:`XVA notebook <../studies/notebooks/xva>` shows how to set up a client
+agreement and read the exposure profiles and adjustment reports. The path
+count and seed control the simulation size and reproducibility.
 
 Extending valuation in Python
 -----------------------------
@@ -405,7 +432,7 @@ valuation.
    receipt_trade = ReceiptTrade(receipt, reference)
    context.register_pricer(ReceiptTrade, ReceiptPricer())
    with context:
-       custom_result = context.evaluate(receipt_trade, ["Value"])
+       custom_result = receipt_trade.evaluate()
        print(custom_result.price)
    context.unregister_pricer(ReceiptTrade)
 

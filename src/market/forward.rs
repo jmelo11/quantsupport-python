@@ -6,16 +6,21 @@ use quantsupport::core::forwardmarket::configuration::{
 };
 
 use crate::{
-    common::conversion::{extract_date, extract_market_index, from_py, qs_err},
+    common::{
+        conversion::{extract_date, extract_day_counter, extract_market_index, from_py, qs_err},
+        errors::invalid_value,
+    },
     time::Date,
 };
 
 /// Assumptions for a deterministic future pricing context.
 ///
-/// ``curve_roll`` accepts ``ImpliedForward`` or ``ConstantTenor``;
-/// ``volatility_roll`` accepts ``ConstantTenor`` or ``ForwardVariance``;
+/// ``curve_roll`` accepts ``ImpliedForward`` or ``ConstantTenor``.
+/// ``volatility_roll`` accepts ``ConstantTenor`` or ``ForwardVariance``.
+/// Supply ``volatility_day_counter`` only for ``ForwardVariance``, which
+/// requires it to measure elapsed variance and annualize the remaining variance.
 /// ``fixing_roll`` accepts ``Project`` or ``Preserve``. Quotes and historical
-/// fixings belong to the source market; the result has independent horizon risk.
+/// fixings belong to the source market. The result has independent horizon risk.
 #[pyclass(module = "quantsupport", frozen, from_py_object)]
 #[derive(Clone)]
 pub struct ForwardMarketConfiguration {
@@ -25,12 +30,13 @@ pub struct ForwardMarketConfiguration {
 #[pymethods]
 impl ForwardMarketConfiguration {
     #[new]
-    #[pyo3(signature = (target_date, curve_roll = "ImpliedForward", volatility_roll = "ConstantTenor", fixing_roll = "Project"))]
+    #[pyo3(signature = (target_date, curve_roll = "ImpliedForward", volatility_roll = "ConstantTenor", fixing_roll = "Project", volatility_day_counter = None))]
     fn new(
         target_date: &Bound<'_, PyAny>,
         curve_roll: &str,
         volatility_roll: &str,
         fixing_roll: &str,
+        volatility_day_counter: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
         let curve = match curve_roll.to_ascii_lowercase().as_str() {
             "impliedforward" => CurveRoll::ImpliedForward,
@@ -41,11 +47,26 @@ impl ForwardMarketConfiguration {
                 ))
             }
         };
-        let volatility = match volatility_roll.to_ascii_lowercase().as_str() {
-            "constanttenor" => VolatilityRoll::ConstantTenor,
-            "forwardvariance" => VolatilityRoll::ForwardVariance,
+        let volatility = match (
+            volatility_roll.to_ascii_lowercase().as_str(),
+            volatility_day_counter,
+        ) {
+            ("constanttenor", None) => VolatilityRoll::ConstantTenor,
+            ("constanttenor", Some(_)) => {
+                return Err(invalid_value(
+                    "ConstantTenor does not use volatility_day_counter",
+                ))
+            }
+            ("forwardvariance", Some(counter)) => {
+                VolatilityRoll::ForwardVariance(extract_day_counter(counter)?)
+            }
+            ("forwardvariance", None) => {
+                return Err(invalid_value(
+                    "ForwardVariance requires volatility_day_counter",
+                ))
+            }
             _ => {
-                return Err(pyo3::exceptions::PyValueError::new_err(
+                return Err(invalid_value(
                     "volatility_roll must be ConstantTenor or ForwardVariance",
                 ))
             }

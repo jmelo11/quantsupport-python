@@ -1,26 +1,34 @@
 //! XVA configuration and results.
 //!
-//! - [`XvaConfig`] wraps the library's `XvaEngineConfig` (simulation/model
-//!   setup only).
-//! - [`CsaTerms`] wraps the library's per-client CSA configuration:
-//!   collateral treatment plus credit/funding parameters.
+//! - [`XvaConfig`] wraps [`XVAEngineConfig`] for the simulation and its models.
+//! - [`CsaTerms`] holds the client's collateral, credit and funding terms.
 //! - [`NettingSet`] groups trades under one client with its CSA terms.
 //! - [`XvaResult`] exposes per-netting-set XVA values and sensitivities as
 //!   pandas DataFrames.
 
+use pyo3::{
+    exceptions::PyTypeError, pyclass, pymethods, types::PyAnyMethods, Bound, IntoPyObject, Py,
+    PyAny, PyResult, Python,
+};
+use quantsupport::prelude::{
+    CDSSpreadSensitivity, CSATerms, ContingentClaim, ExposureResult, NettingSet as QsNettingSet,
+    XVAEngineConfig, XVAValue,
+};
+
 use crate::{
-    common::conversion::{
-        dataframe, datetime_column, extract_currency, extract_market_index, from_py, qs_err,
+    common::{
+        conversion::{
+            dataframe, datetime_column, extract_currency, extract_market_index, from_py, qs_err,
+        },
+        enums::{Currency, MarketIndex},
+        errors::invalid_value,
     },
     instruments::products::{
         BasisSwap, CrossCurrencySwap, FixFloatCrossCurrencySwap, FixedRateBond, FixedRateDeposit,
         FloatingRateNote, Swap,
     },
-};
-use pyo3::prelude::*;
-use quantsupport::prelude::{
-    CsaTerms as QsCsaTerms, ExposureResult, MarketDataProvider, NettingSet as QsNettingSet,
-    XvaEngineConfig as QsXvaEngineConfig,
+    market::curves::{extract_zero_curve, ZeroRateTermStructure},
+    pricing::extension::Trade,
 };
 
 /// XVA engine configuration (models, paths, seed, frequency).
@@ -30,7 +38,8 @@ use quantsupport::prelude::{
 #[pyclass(module = "quantsupport", name = "XvaConfig", from_py_object)]
 #[derive(Clone)]
 pub struct XvaConfig {
-    pub inner: QsXvaEngineConfig,
+    /// Native simulation settings passed to the XVA engine.
+    pub inner: XVAEngineConfig,
 }
 
 #[pymethods]
@@ -46,9 +55,9 @@ impl XvaConfig {
     fn __repr__(&self) -> String {
         format!(
             "XvaConfig(n_paths={}, seed={}, models={})",
-            self.inner.n_paths,
-            self.inner.seed,
-            self.inner.model_configs.len()
+            self.inner.n_paths(),
+            self.inner.seed(),
+            self.inner.model_configs().len()
         )
     }
 }
@@ -57,7 +66,7 @@ impl XvaConfig {
 #[pyclass(module = "quantsupport", name = "CsaTerms", from_py_object)]
 #[derive(Clone)]
 pub struct CsaTerms {
-    pub inner: QsCsaTerms,
+    inner: CSATerms,
 }
 
 #[pymethods]
@@ -79,27 +88,30 @@ impl CsaTerms {
         own_threshold: f64,
         minimum_transfer_amount: f64,
     ) -> PyResult<Self> {
-        let funding_spread_curve = funding_spread_curve
-            .map(crate::market::curves::extract_zero_curve)
-            .transpose()?;
-        let terms = Self {
-            inner: QsCsaTerms {
-                collateral_index: extract_market_index(collateral_index)?,
-                collateral_currency: extract_currency(collateral_currency)?,
-                variation_margin,
-                counterparty_threshold,
-                own_threshold,
-                minimum_transfer_amount,
-                credit_spread,
-                recovery,
-                funding_spread,
-                funding_spread_curve,
-                funding_index: funding_index.map(extract_market_index).transpose()?,
-                credit_index: credit_index.map(extract_market_index).transpose()?,
-            },
-        };
-        terms.inner.validate().map_err(qs_err)?;
-        Ok(terms)
+        let mut inner = CSATerms::new(
+            extract_market_index(collateral_index)?,
+            extract_currency(collateral_currency)?,
+            credit_spread,
+            recovery,
+        )
+        .with_funding_spread(funding_spread)
+        .with_variation_margin(variation_margin)
+        .with_margin_amounts(
+            counterparty_threshold,
+            own_threshold,
+            minimum_transfer_amount,
+        );
+        if let Some(index) = credit_index {
+            inner = inner.with_credit_index(extract_market_index(index)?);
+        }
+        if let Some(curve) = funding_spread_curve {
+            inner = inner.with_funding_spread_curve(extract_zero_curve(curve)?);
+        }
+        if let Some(index) = funding_index {
+            inner = inner.with_funding_index(extract_market_index(index)?);
+        }
+        inner.validate().map_err(qs_err)?;
+        Ok(Self { inner })
     }
 
     /// Builds CSA terms from a dict.
@@ -114,90 +126,90 @@ impl CsaTerms {
 
     #[getter]
     fn variation_margin(&self) -> bool {
-        self.inner.variation_margin
+        self.inner.variation_margin()
     }
 
     #[getter]
     fn counterparty_threshold(&self) -> f64 {
-        self.inner.counterparty_threshold
+        self.inner.counterparty_threshold()
     }
 
     #[getter]
     fn own_threshold(&self) -> f64 {
-        self.inner.own_threshold
+        self.inner.own_threshold()
     }
 
     #[getter]
     fn minimum_transfer_amount(&self) -> f64 {
-        self.inner.minimum_transfer_amount
+        self.inner.minimum_transfer_amount()
     }
 
     #[getter]
-    fn collateral_index(&self) -> crate::common::enums::MarketIndex {
-        crate::common::enums::MarketIndex {
-            inner: self.inner.collateral_index.clone(),
+    fn collateral_index(&self) -> MarketIndex {
+        MarketIndex {
+            inner: self.inner.collateral_index().clone(),
         }
     }
 
     #[getter]
-    fn collateral_currency(&self) -> crate::common::enums::Currency {
-        self.inner.collateral_currency.into()
+    fn collateral_currency(&self) -> Currency {
+        self.inner.collateral_currency().into()
     }
 
     #[getter]
     fn credit_spread(&self) -> f64 {
-        self.inner.credit_spread
+        self.inner.credit_spread()
     }
 
     #[getter]
     fn recovery(&self) -> f64 {
-        self.inner.recovery
+        self.inner.recovery()
     }
 
     #[getter]
     fn funding_spread(&self) -> f64 {
-        self.inner.funding_spread
+        self.inner.funding_spread()
     }
 
     /// The reusable zero-rate spread curve, or `None` when absent.
     #[getter]
-    fn funding_spread_curve(&self) -> Option<crate::market::curves::ZeroRateTermStructure> {
+    fn funding_spread_curve(&self) -> Option<ZeroRateTermStructure> {
         self.inner
-            .funding_spread_curve
-            .clone()
-            .map(|inner| crate::market::curves::ZeroRateTermStructure { inner })
+            .funding_spread_curve()
+            .cloned()
+            .map(|inner| ZeroRateTermStructure { inner })
     }
 
     #[getter]
-    fn funding_index(&self) -> Option<crate::common::enums::MarketIndex> {
+    fn funding_index(&self) -> Option<MarketIndex> {
         self.inner
-            .funding_index
-            .clone()
-            .map(|inner| crate::common::enums::MarketIndex { inner })
+            .funding_index()
+            .cloned()
+            .map(|inner| MarketIndex { inner })
     }
 
     #[getter]
-    fn credit_index(&self) -> Option<crate::common::enums::MarketIndex> {
+    fn credit_index(&self) -> Option<MarketIndex> {
         self.inner
-            .credit_index
-            .clone()
-            .map(|inner| crate::common::enums::MarketIndex { inner })
+            .credit_index()
+            .cloned()
+            .map(|inner| MarketIndex { inner })
     }
 
     fn __repr__(&self) -> String {
-        let funding = if let Some(idx) = &self.inner.funding_index {
+        let funding = if let Some(idx) = self.inner.funding_index() {
             format!("funding_index={idx:?}")
-        } else if let Some(c) = &self.inner.funding_spread_curve {
+        } else if let Some(c) = self.inner.funding_spread_curve() {
             format!("funding_spread_curve=[{} pillars]", c.dates().len())
         } else {
-            format!("funding_spread={}", self.inner.funding_spread)
+            format!("funding_spread={}", self.inner.funding_spread())
         };
         format!(
             "CsaTerms(collateral_index={:?}, collateral_currency={}, credit_spread={}, recovery={}, {})",
-            self.inner.collateral_index,
-            self.inner.collateral_currency,
-            self.inner.credit_spread,
-            self.inner.recovery,
+            self.inner.collateral_index(),
+            self.inner.collateral_currency(),
+            self.inner.credit_spread(),
+            self.inner.recovery(),
             funding,
         )
     }
@@ -208,17 +220,13 @@ impl CsaTerms {
 #[pyclass(module = "quantsupport", name = "NettingSet")]
 pub struct NettingSet {
     name: String,
-    trades: Vec<Py<crate::pricing::extension::Trade>>,
-    csa: QsCsaTerms,
+    trades: Vec<Py<Trade>>,
+    csa: CSATerms,
 }
 
 impl NettingSet {
     /// Builds the library netting set (claims + CSA terms).
-    pub fn build(
-        &self,
-        py: Python<'_>,
-        _market: &impl MarketDataProvider,
-    ) -> PyResult<QsNettingSet> {
+    pub fn build(&self, py: Python<'_>) -> PyResult<QsNettingSet> {
         let mut claims = Vec::new();
         for position in &self.trades {
             claims.extend(Self::claims(&position.borrow(py), py)?);
@@ -226,10 +234,7 @@ impl NettingSet {
         Ok(QsNettingSet::with_csa_terms(claims, self.csa.clone()))
     }
 
-    fn claims(
-        position: &crate::pricing::extension::Trade,
-        py: Python<'_>,
-    ) -> PyResult<Vec<quantsupport::prelude::ContingentClaim>> {
+    fn claims(position: &Trade, py: Python<'_>) -> PyResult<Vec<ContingentClaim>> {
         let instrument = position.instrument_bound(py);
         if let Ok(swap) = instrument.extract::<Swap>() {
             swap.claims(position)
@@ -246,14 +251,8 @@ impl NettingSet {
         } else if let Ok(deposit) = instrument.extract::<FixedRateDeposit>() {
             deposit.claims(position)
         } else {
-            Err(crate::common::errors::invalid_value(
-                "unsupported instrument type in netting set",
-            ))
+            Err(invalid_value("unsupported instrument type in netting set"))
         }
-    }
-
-    pub fn name(&self) -> &str {
-        &self.name
     }
 }
 
@@ -264,13 +263,9 @@ impl NettingSet {
         let mut specs = Vec::new();
         for item in trades.try_iter()? {
             let item = item?;
-            let position = item
-                .extract::<Py<crate::pricing::extension::Trade>>()
-                .map_err(|_| {
-                    pyo3::exceptions::PyTypeError::new_err(
-                        "NettingSet requires Trade objects, not bare instruments",
-                    )
-                })?;
+            let position = item.extract::<Py<Trade>>().map_err(|_| {
+                PyTypeError::new_err("NettingSet requires Trade objects, not bare instruments")
+            })?;
             Self::claims(&position.borrow(item.py()), item.py())?;
             specs.push(position);
         }
@@ -281,8 +276,9 @@ impl NettingSet {
         })
     }
 
+    /// Identifier used to associate the agreement with its exposure and adjustment results.
     #[getter]
-    fn get_name(&self) -> &str {
+    pub fn name(&self) -> &str {
         &self.name
     }
 
@@ -304,11 +300,11 @@ impl NettingSet {
 #[derive(Clone)]
 pub struct ExposureProfile {
     #[pyo3(get)]
-    pub netting_set: String,
-    pub dates: Vec<String>,
-    pub epe: Vec<f64>,
-    pub ene: Vec<f64>,
-    pub ee: Vec<f64>,
+    netting_set: String,
+    dates: Vec<String>,
+    epe: Vec<f64>,
+    ene: Vec<f64>,
+    ee: Vec<f64>,
 }
 
 #[pymethods]
@@ -341,36 +337,33 @@ impl ExposureProfile {
 /// Result of an XVA engine run.
 #[pyclass(module = "quantsupport", name = "XvaResult")]
 pub struct XvaResult {
-    xva_values: Vec<(String, String, f64)>,
+    xva_values: Vec<XVAValue>,
     sensitivities: Vec<(String, f64)>,
+    cs01: Vec<CDSSpreadSensitivity>,
     exposures: Vec<ExposureProfile>,
 }
 
 impl XvaResult {
-    pub fn from_qs(res: &ExposureResult) -> Self {
-        let exposures = res
-            .cubes
-            .iter()
-            .map(|cube| ExposureProfile {
-                netting_set: cube.trade_id.clone(),
-                dates: cube.dates.iter().map(ToString::to_string).collect(),
-                epe: cube.epe(),
-                ene: cube.ene(),
-                ee: cube.ee(),
-            })
-            .collect();
-        let xva_values = res
-            .xva_values
-            .as_deref()
-            .unwrap_or_default()
-            .iter()
-            .map(|v| (v.netting_set.clone(), v.measure.clone(), v.value))
-            .collect();
-        let mut sensitivities: Vec<(String, f64)> = res.sensitivities.clone().unwrap_or_default();
+    /// Retains pre-margin exposure means, adjustments and risk without storing simulated paths.
+    pub fn from_qs(result: &ExposureResult, cs01: Vec<CDSSpreadSensitivity>) -> Self {
+        let mut exposures = Vec::with_capacity(result.cubes().len());
+        for cube in result.cubes() {
+            let (epe, ene, ee) = cube.exposure_profiles();
+            exposures.push(ExposureProfile {
+                netting_set: cube.trade_id().to_owned(),
+                dates: cube.dates().iter().map(ToString::to_string).collect(),
+                epe,
+                ene,
+                ee,
+            });
+        }
+        let xva_values = result.xva_values().unwrap_or_default().to_vec();
+        let mut sensitivities = result.sensitivities().unwrap_or_default().to_vec();
         sensitivities.sort_by(|a, b| a.0.cmp(&b.0));
         Self {
             xva_values,
             sensitivities,
+            cs01,
             exposures,
         }
     }
@@ -381,18 +374,18 @@ impl XvaResult {
     /// XVA values as a DataFrame with columns netting_set/measure/value.
     #[getter]
     fn xva_values<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        let mut ns = Vec::with_capacity(self.xva_values.len());
+        let mut netting_sets = Vec::with_capacity(self.xva_values.len());
         let mut measure = Vec::with_capacity(self.xva_values.len());
         let mut value = Vec::with_capacity(self.xva_values.len());
-        for (n, m, v) in &self.xva_values {
-            ns.push(n.clone());
-            measure.push(m.clone());
-            value.push(*v);
+        for adjustment in &self.xva_values {
+            netting_sets.push(adjustment.netting_set());
+            measure.push(adjustment.measure());
+            value.push(adjustment.value());
         }
         dataframe(
             py,
             &[
-                ("netting_set", ns.into_pyobject(py)?.into_any()),
+                ("netting_set", netting_sets.into_pyobject(py)?.into_any()),
                 ("measure", measure.into_pyobject(py)?.into_any()),
                 ("value", value.into_pyobject(py)?.into_any()),
             ],
@@ -410,6 +403,31 @@ impl XvaResult {
             &[
                 ("parameter", labels.into_pyobject(py)?.into_any()),
                 ("value", values.into_pyobject(py)?.into_any()),
+            ],
+        )
+    }
+
+    /// CVA change in reporting currency per basis point of CDS par spread.
+    /// Empty unless include_cs01 was requested for a calibrated credit curve.
+    #[getter]
+    fn cs01<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let mut netting_sets = Vec::with_capacity(self.cs01.len());
+        let mut quotes = Vec::with_capacity(self.cs01.len());
+        let mut currencies = Vec::with_capacity(self.cs01.len());
+        let mut amounts = Vec::with_capacity(self.cs01.len());
+        for risk in &self.cs01 {
+            netting_sets.push(risk.netting_set());
+            quotes.push(risk.quote());
+            currencies.push(risk.currency().to_string());
+            amounts.push(risk.amount_per_bp());
+        }
+        dataframe(
+            py,
+            &[
+                ("netting_set", netting_sets.into_pyobject(py)?.into_any()),
+                ("quote", quotes.into_pyobject(py)?.into_any()),
+                ("currency", currencies.into_pyobject(py)?.into_any()),
+                ("amount_per_bp", amounts.into_pyobject(py)?.into_any()),
             ],
         )
     }

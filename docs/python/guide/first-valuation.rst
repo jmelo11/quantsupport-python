@@ -48,10 +48,11 @@ that instrument. It adds:
 
 Two trades can hold opposite positions in the same contract.
 
-For a vanilla swap, ``LongReceive`` receives fixed and pays floating, and
-``PayShort`` does the opposite. Position sizes must not be negative; set the
-direction with ``side``. A product dictionary holds only constructor terms. Do
-not put ``side``, ``trade_date``, bond anchors, or futures contract counts in it.
+For a vanilla swap, ``LongReceive`` receives fixed and pays floating, while
+``ShortPay`` pays fixed and receives floating. Use a nonnegative position size
+and set the direction with ``side``. A product dictionary holds only contract
+terms. Supply the side, trade date, bond anchor or futures contract count
+when creating the trade.
 
 The example below values a five-year USD swap with a notional of USD 10
 million. It receives a fixed 3% coupon and pays a floating coupon. The market
@@ -173,7 +174,8 @@ build all configured objects at once.
 
 ``trade.evaluate(requests=None)`` uses the innermost active context:
 
-- With no requests, it calculates ``[Request.Value]``.
+- Calling ``trade.evaluate()`` requests only ``Request.Value``. Passing an
+  empty list requests no measures.
 - It applies the same policies, registered pricers, scenario shocks, and risk
   basis as ``context.evaluate(trade, requests)``, which you can also call
   directly.

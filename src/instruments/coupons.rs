@@ -1,13 +1,10 @@
 //! Native coupon cashflows and composable payoff operations.
-use crate::common::conversion::{
-    at_path, expect_dict, extract_compounding, extract_date, extract_day_counter,
-    extract_frequency, extract_market_index, from_py, qs_err,
+
+use pyo3::{
+    pyclass, pymethods,
+    types::{PyAnyMethods, PyDictMethods},
+    Bound, Py, PyAny, PyResult, Python,
 };
-use crate::common::enums::{
-    Compounding as PyCompounding, DayCounter as PyDayCounter, Frequency as PyFrequency, MarketIndex,
-};
-use crate::time::Date;
-use pyo3::prelude::*;
 use quantsupport::instruments::cashflows::{
     cashflow::Cashflow,
     coupons::{LinearCoupon, NonLinearCoupon},
@@ -16,9 +13,16 @@ use quantsupport::instruments::cashflows::{
     optionembeddedcoupon::OptionEmbeddedCoupon as QsOption,
     payoffops::PayoffOps as QsPayoff,
 };
-use quantsupport::prelude::{
-    CashflowType, Compounding, Date as QsDate, DayCounter, Frequency, InterestRate as QsRate,
+use quantsupport::prelude::{CashflowType, Date as QsDate, InterestRate as QsRate, RateDefinition};
+
+use crate::common::conversion::{
+    at_path, expect_dict, extract_compounding, extract_date, extract_day_counter,
+    extract_frequency, extract_market_index, from_py, qs_err,
 };
+use crate::common::enums::{
+    Compounding as PyCompounding, DayCounter as PyDayCounter, Frequency as PyFrequency, MarketIndex,
+};
+use crate::time::Date;
 
 /// An annual interest rate with the native day-count and compounding conventions.
 ///
@@ -37,6 +41,29 @@ use quantsupport::prelude::{
 pub struct InterestRate {
     pub inner: QsRate<f64>,
 }
+
+fn rate_definition(
+    day_counter: Option<&Bound<'_, PyAny>>,
+    compounding: Option<&Bound<'_, PyAny>>,
+    frequency: Option<&Bound<'_, PyAny>>,
+) -> PyResult<RateDefinition> {
+    let defaults = RateDefinition::default();
+    Ok(RateDefinition::new(
+        day_counter
+            .map(extract_day_counter)
+            .transpose()?
+            .unwrap_or(defaults.day_counter()),
+        compounding
+            .map(extract_compounding)
+            .transpose()?
+            .unwrap_or(defaults.compounding()),
+        frequency
+            .map(extract_frequency)
+            .transpose()?
+            .unwrap_or(defaults.frequency()),
+    ))
+}
+
 #[pymethods]
 impl InterestRate {
     #[new]
@@ -49,23 +76,36 @@ impl InterestRate {
     ) -> PyResult<Self> {
         finite(rate)?;
         Ok(Self {
-            inner: QsRate::new(
+            inner: QsRate::from_rate_definition(
                 rate,
-                compounding
-                    .map(extract_compounding)
-                    .transpose()?
-                    .unwrap_or(Compounding::Simple),
-                frequency
-                    .map(extract_frequency)
-                    .transpose()?
-                    .unwrap_or(Frequency::Annual),
-                day_counter
-                    .map(extract_day_counter)
-                    .transpose()?
-                    .unwrap_or(DayCounter::Actual360),
+                rate_definition(day_counter, compounding, frequency)?,
             ),
         })
     }
+
+    /// Convert a compound factor over two dates into an annual decimal rate.
+    #[staticmethod]
+    #[pyo3(signature = (compound_factor, start, end, day_counter = None, compounding = None, frequency = None))]
+    fn implied_rate(
+        compound_factor: f64,
+        start: &Bound<'_, PyAny>,
+        end: &Bound<'_, PyAny>,
+        day_counter: Option<&Bound<'_, PyAny>>,
+        compounding: Option<&Bound<'_, PyAny>>,
+        frequency: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let definition = rate_definition(day_counter, compounding, frequency)?;
+        let years = definition
+            .day_counter()
+            .year_fraction(extract_date(start)?, extract_date(end)?);
+        let rate = definition
+            .rate_from_factor(compound_factor, years)
+            .map_err(qs_err)?;
+        Ok(Self {
+            inner: QsRate::from_rate_definition(rate, definition),
+        })
+    }
+
     #[getter]
     fn rate(&self) -> f64 {
         self.inner.rate()
@@ -268,12 +308,7 @@ impl FixedRateCoupon {
         let rate = if let Ok(rate) = rate.extract::<InterestRate>() {
             rate.inner
         } else if let Ok(rate) = rate.extract::<f64>() {
-            QsRate::new(
-                rate,
-                Compounding::Simple,
-                Frequency::Annual,
-                DayCounter::Actual360,
-            )
+            QsRate::from_rate_definition(rate, RateDefinition::default())
         } else {
             from_py(rate, "interest rate")?
         };
@@ -297,7 +332,7 @@ impl FixedRateCoupon {
 /// Parameters
 /// ----------
 /// index : MarketIndex
-///     Index used by the pricer to resolve historical fixings and future forwards.
+///     Interest rate index used to resolve historical fixings and future forwards.
 /// spread : float, optional
 ///     Decimal annual spread added to the index; defaults to zero.
 /// day_counter : DayCounter, optional
@@ -308,6 +343,11 @@ impl FixedRateCoupon {
 ///     Supply all three for a dated coupon. Builders supply generated dates.
 /// fixing : float, optional
 ///     Resolved observation for a standalone dated coupon.
+///
+/// Raises
+/// ------
+/// QuantSupportValueError
+///     If the index lacks interest rate conventions, even with an explicit day count.
 #[pyclass(module = "quantsupport", frozen, from_py_object)]
 #[derive(Clone)]
 pub struct FloatingRateCoupon {
@@ -339,7 +379,8 @@ impl FloatingRateCoupon {
             start,
             end,
             payment,
-        );
+        )
+        .map_err(qs_err)?;
         if let Some(day_counter) = day_counter {
             coupon = coupon.with_day_counter(extract_day_counter(day_counter)?);
         }
@@ -677,8 +718,23 @@ impl CouponDefinition {
                 spread,
                 bound("floor")?,
                 bound("cap")?,
-            );
+            )
+            .map_err(qs_err)?;
             inner.validate_coupon().map_err(qs_err)?;
+            let day_counter = terms
+                .get_item("day_counter")?
+                .filter(|value| !value.is_none())
+                .map(|value| extract_day_counter(&value))
+                .transpose()?;
+            let inner = match (inner, day_counter) {
+                (CashflowType::FloatingRateCoupon(coupon), Some(basis)) => {
+                    CashflowType::FloatingRateCoupon(coupon.with_day_counter(basis))
+                }
+                (CashflowType::OptionEmbeddedCoupon(coupon), Some(basis)) => {
+                    CashflowType::OptionEmbeddedCoupon(coupon.with_day_counter(basis))
+                }
+                (coupon, _) => coupon,
+            };
             return Ok(Self { inner });
         }
         let value = match kind.as_str() {

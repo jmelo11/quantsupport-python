@@ -7,9 +7,24 @@ from pathlib import Path
 
 import pandas as pd
 import quantsupport as qs
+from market_fixtures import zero_rate_quotes
 
 
 class TradeInstrumentTests(unittest.TestCase):
+    def test_short_pay_direction_and_spelling(self):
+        self.assertEqual(qs.Side.LongReceive.sign(), 1.0)
+        self.assertEqual(qs.Side.ShortPay.sign(), -1.0)
+        self.assertEqual(str(qs.Side.ShortPay), "ShortPay")
+        self.assertEqual(repr(qs.Side.ShortPay), "Side.ShortPay")
+        for name in ("ShortPay", "shortpay", "Short", "Pay"):
+            with self.subTest(name=name):
+                trade = qs.Trade(self.make_swap(), "2026-02-24", name)
+                self.assertEqual(trade.side, qs.Side.ShortPay)
+                self.assertIn("side=ShortPay", repr(trade))
+        self.assertFalse(hasattr(qs.Side, "PayShort"))
+        with self.assertRaises(qs.QuantSupportError):
+            qs.Side.parse("PayShort")
+
     def test_trade_evaluate_preserves_requests_and_position_overrides(self):
         instrument = qs.FixedRateDeposit(
             "DEPOSIT", "2026-02-24", "2027-02-24", 100_000, 0.04, "USD", "SOFR"
@@ -21,7 +36,7 @@ class TradeInstrumentTests(unittest.TestCase):
             qs.Request.AccruedAmount("2026-03-01", "2026-04-01"),
         ]
         with self.make_context() as context:
-            for side in (qs.Side.LongReceive, qs.Side.PayShort):
+            for side in (qs.Side.LongReceive, qs.Side.ShortPay):
                 trade = qs.Trade(instrument, "2026-02-24", side, notional=25_000)
                 self.assertEqual(trade.evaluate().price, context.evaluate(trade).price)
                 for selection in (None, [], requests, ("Value", "Cashflows(false)")):
@@ -114,12 +129,45 @@ class TradeInstrumentTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "active PricingContext"):
             trade.evaluate()
 
+    def test_equal_payments_amortize_the_balance_with_a_short_first_coupon(self):
+        context = self.make_context()
+        reference = context.quotes.reference_date
+        principal = 1_000_000.0
+        bond = qs.FixedRateBond(
+            "AMORTIZING",
+            reference,
+            reference + "2Y",
+            principal,
+            0.08,
+            "USD",
+            day_counter="Actual365",
+            compounding="Compounded",
+            payment_frequency="Quarterly",
+            payment_structure="EqualPayments",
+            first_coupon_date=reference + "1M",
+        )
+        trade = qs.Trade(
+            bond, reference, pricing_anchor=qs.BondPricingAnchor.z_spread(0.0)
+        )
+        with context:
+            payments = context.evaluate(trade, ["Cashflows"]).cashflow_summary
+        self.assertAlmostEqual(payments.capital.sum(), principal)
+        self.assertAlmostEqual(payments.total.max(), payments.total.min())
+        balance = principal
+        start = reference
+        for row in payments.itertuples():
+            accrual = qs.DayCounter.Actual365.year_fraction(start, row.payment_date)
+            self.assertAlmostEqual(row.interest, balance * 0.08 * accrual)
+            balance -= row.capital
+            start = row.payment_date
+        self.assertAlmostEqual(balance, 0.0)
+
     def test_deposits_and_portfolios_use_standard_results(self):
         instrument = qs.FixedRateDeposit(
             "DEPOSIT", "2026-02-24", "2027-02-24", 100_000, 0.04, "USD", "SOFR"
         )
         long = qs.Trade(instrument, "2026-02-24")
-        short = qs.Trade(instrument, "2026-02-24", "PayShort", notional=50_000)
+        short = qs.Trade(instrument, "2026-02-24", "ShortPay", notional=50_000)
         portfolio = qs.Portfolio("DEPOSIT-BOOK", [long, short, long])
         self.assertEqual(portfolio.identifier, "DEPOSIT-BOOK")
         self.assertIn("DEPOSIT-BOOK", repr(portfolio))
@@ -186,6 +234,12 @@ class TradeInstrumentTests(unittest.TestCase):
                         ),
                         dict(
                             payment_date="2027-01-15",
+                            type="ConstantAmount",
+                            amount=-2.0,
+                            currency="USD",
+                        ),
+                        dict(
+                            payment_date="2027-01-15",
                             type="Redemption",
                             amount=100.0,
                             currency="EUR",
@@ -207,6 +261,10 @@ class TradeInstrumentTests(unittest.TestCase):
         summary = result.cashflow_summary.set_index("currency")
         self.assertEqual(summary.loc["USD", "interest"], 6.0)
         self.assertEqual(summary.loc["USD", "capital"], 0.0)
+        self.assertEqual(summary.loc["USD", "other"], -4.0)
+        self.assertEqual(summary.loc["USD", "total"], 2.0)
+        fees = result.cashflows.query("type == 'ConstantAmount'")
+        self.assertEqual(fees.amount.tolist(), [-4.0])
         self.assertEqual(summary.loc["EUR", "capital"], 200.0)
         with self.assertRaises(qs.QuantSupportError):
             qs.Portfolio("PORTFOLIO", [])
@@ -519,7 +577,7 @@ class TradeInstrumentTests(unittest.TestCase):
                 self.assertGreater(full.price, 0.0)
                 self.assertGreater(len(full.sensitivities), 0)
                 amount = 0.5 if instrument is forward else 500_000.0
-                short = qs.Trade(instrument, date, "PayShort", notional=amount)
+                short = qs.Trade(instrument, date, "ShortPay", notional=amount)
                 self.assertAlmostEqual(
                     context.evaluate(short).price, -0.5 * full.price, places=7
                 )
@@ -547,7 +605,7 @@ class TradeInstrumentTests(unittest.TestCase):
     def test_position_size_does_not_mutate_shared_contract(self):
         instrument = self.make_swap()
         full = qs.Trade(instrument, "2026-02-24")
-        half_short = qs.Trade(instrument, "2026-02-24", "PayShort", notional=500_000)
+        half_short = qs.Trade(instrument, "2026-02-24", "ShortPay", notional=500_000)
         zero = qs.Trade(instrument, "2026-02-24", notional=0.0)
         with self.make_context() as context:
             full_value = context.evaluate(full).price
@@ -563,7 +621,7 @@ class TradeInstrumentTests(unittest.TestCase):
     def test_swap_cashflows_are_signed_and_scale_with_position(self):
         instrument = self.make_swap()
         long = qs.Trade(instrument, "2026-02-24")
-        short = qs.Trade(instrument, "2026-02-24", "PayShort", notional=500_000)
+        short = qs.Trade(instrument, "2026-02-24", "ShortPay", notional=500_000)
         zero = qs.Trade(instrument, "2026-02-24", notional=0.0)
         with self.make_context() as context:
             result = context.evaluate(long, ["Cashflows", "Value"])
@@ -584,6 +642,94 @@ class TradeInstrumentTests(unittest.TestCase):
             zero_table = context.evaluate(zero, ["Cashflows"]).cashflows
             self.assertTrue((zero_table.amount == 0.0).all())
         self.assertEqual(instrument.notional, 1_000_000)
+
+    def equity_simulation_context(self, today, index):
+        """Use separate equity financing and USD discount rates, with one simulated date."""
+        curves = []
+        quotes = []
+        for market, name, rate in ((index, "EQ:SPX", 0.04), ("SOFR", "SOFR", 0.03)):
+            points = zero_rate_quotes(name, ["0D", "2Y"], [rate, rate], "USD")
+            labels = [point["identifier"] for point in points]
+            curves.append(qs.CurveConfiguration(market, labels, "Actual365", "Linear"))
+            quotes.extend(points)
+        fixings = qs.FixingStore()
+        fixings.add(index, today, 100.0)
+        simulation = qs.SimulationConfiguration.from_dict(
+            {
+                "market_index": index,
+                "model": {
+                    "BrownianMotion": {
+                        "parameter_source": {"Fixed": {"volatility": 0.20}}
+                    }
+                },
+                "n_paths": 64,
+                "seed": 42,
+                "horizon": "1Y",
+                "frequency": "Annual",
+            }
+        )
+        pricer = qs.PricerConfiguration.from_dict(
+            {"instrument_type": "EquityEuropeanOption", "pricer": "BlackMonteCarlo"}
+        )
+        return qs.PricingContext(
+            qs.QuoteStore.from_dict({"reference_date": str(today), "quotes": quotes}),
+            curves,
+            fixings=fixings,
+            simulations=[simulation],
+            pricer_configurations=[pricer],
+            csa_policy=qs.SingleCurveCSADiscountPolicy("USD", "SOFR"),
+        )
+
+    def test_equity_option_discounts_simulated_payoffs_and_reverses_sale_risk(self):
+        today = qs.Date(2026, 2, 24)
+        expiry = today + "1Y"
+        index = {"Equity": "SPX"}
+        option = qs.EquityOption("SPX-CALL", index, expiry, 100.0, "Call")
+        with self.equity_simulation_context(today, index) as context:
+            terminal_prices = context.simulation(index).paths()[str(expiry)]
+            mean_payoff = (terminal_prices - 100.0).clip(lower=0).mean()
+            expected = 10 * mean_payoff * context.curve("SOFR").discount_factor(expiry)
+            requests = ["Value", "Sensitivities"]
+            bought = context.evaluate(qs.Trade(option, today, notional=10), requests)
+            sold = context.evaluate(
+                qs.Trade(option, today, qs.Side.ShortPay, notional=10), requests
+            )
+            self.assertGreater(expected, 0)
+            self.assertAlmostEqual(bought.price, expected, places=10)
+            self.assertAlmostEqual(sold.price, -expected, places=10)
+            sale_risk = dict(sold.raw_sensitivities)
+            self.assertTrue(any(value for _, value in bought.raw_sensitivities))
+            for label, amount in bought.raw_sensitivities:
+                self.assertAlmostEqual(sale_risk[label], -amount, places=10)
+
+    def test_equity_simulation_requires_the_exact_expiry_date(self):
+        today = qs.Date(2026, 2, 24)
+        index = {"Equity": "SPX"}
+        option = qs.EquityOption("OFF-GRID", index, today + "6M", 100.0, "Call")
+        with self.equity_simulation_context(today, index) as context:
+            with self.assertRaisesRegex(
+                qs.QuantSupportError, "no observation at expiry"
+            ):
+                context.evaluate(qs.Trade(option, today))
+
+    def test_unsupported_option_models_fail_before_market_data_requests(self):
+        today = qs.Date(2026, 2, 24)
+        expiry = today + "1Y"
+        equity = qs.EquityOption("SPX", {"Equity": "SPX"}, expiry, 100.0, "Call")
+        fx = qs.FxOption("EUR-USD", expiry, 1.10, "Call", "EUR", "USD")
+        for family, model, contract in [
+            ("EquityEuropeanOption", "HullWhiteClosedForm", equity),
+            ("FxEuropeanOption", "BlackMonteCarlo", fx),
+        ]:
+            with self.subTest(family=family):
+                context = self.make_context()
+                context.pricer_configurations = [
+                    qs.PricerConfiguration.from_dict(
+                        {"instrument_type": family, "pricer": model}
+                    )
+                ]
+                with context, self.assertRaisesRegex(qs.QuantSupportError, family):
+                    context.evaluate(qs.Trade(contract, today))
 
     def test_swaptions_use_shared_surface_and_cube_calibration(self):
         date = qs.Date(2026, 2, 24)
@@ -714,7 +860,7 @@ class TradeInstrumentTests(unittest.TestCase):
             currency="USD",
             market_index="SOFR",
         )
-        for key, value in [("side", "PayShort"), ("trade_date", "2026-02-24")]:
+        for key, value in [("side", "ShortPay"), ("trade_date", "2026-02-24")]:
             with self.subTest(key=key), self.assertRaises(TypeError):
                 qs.Swap.from_dict(dict(spec, **{key: value}))
         futures = qs.RateFutures("FUTURE", "2027-02-24", "2027-05-24", 96.0, "SOFR")
@@ -751,7 +897,7 @@ class TradeInstrumentTests(unittest.TestCase):
             qs.NettingSet("INVALID", [instrument], csa)
         positions = [
             qs.Trade(instrument, "2026-02-24", "LongReceive"),
-            qs.Trade(instrument, "2026-02-24", "PayShort"),
+            qs.Trade(instrument, "2026-02-24", "ShortPay"),
         ]
         netting_set = qs.NettingSet("OFFSET", positions, csa)
         self.assertEqual(len(netting_set), 2)
@@ -771,7 +917,8 @@ class TradeInstrumentTests(unittest.TestCase):
         )
         with self.make_context() as context:
             for _ in range(2):
-                result = context.run_xva(config, [netting_set])
+                result = context.run_xva(config, [netting_set], include_cs01=True)
+                self.assertTrue(result.cs01.empty)
                 profile = result.exposures[0].to_dataframe()
                 self.assertTrue(pd.api.types.is_datetime64_any_dtype(profile["date"]))
                 self.assertLess(profile["epe"].abs().max(), 1e-8)
@@ -796,7 +943,7 @@ class TradeInstrumentTests(unittest.TestCase):
             market_index=qs.MarketIndex.SOFR,
         )
         long = qs.Trade(instrument, reference_date, qs.Side.LongReceive)
-        short = qs.Trade(instrument, reference_date, qs.Side.PayShort)
+        short = qs.Trade(instrument, reference_date, qs.Side.ShortPay)
         self.assertIs(long.instrument, instrument)
         self.assertIs(short.instrument, instrument)
         with qs.PricingContext(

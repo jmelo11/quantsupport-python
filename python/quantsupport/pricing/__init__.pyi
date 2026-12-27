@@ -26,7 +26,7 @@ from ..market import (
     _CurrencyLike,
     _IndexLike,
 )
-from ..risk import XvaResult
+from ..risk import NettingSet, XvaConfig, XvaResult
 from ..time import (
     Compounding,
     Date,
@@ -221,8 +221,15 @@ class PricerConfiguration:
 
     Build loan configurations with loan(), or load serialized configurations
     through from_dict() or from_dict_list().
-    They select an engine for an instrument family; they are not Python-pricer
-    registrations. Native compatibility checks run when the context is validated.
+    CapFloor and CapletFloorlet each default to BlackClosedForm. To use
+    HullWhiteClosedForm, provide a HullWhite model with a fixed short-rate
+    volatility for the instrument's market index. Native pricers validate
+    product-specific model inputs at evaluation.
+
+    EquityEuropeanOption defaults to BlackClosedForm. Select BlackMonteCarlo
+    to use stored paths with an exact observation on the expiry date. Path
+    generation is held fixed when computing sensitivities. FxEuropeanOption
+    supports BlackClosedForm only.
     """
 
     def __repr__(self) -> str: ...
@@ -573,8 +580,8 @@ class BondPricingAnchor:
 class PricingContext:
     """Market inputs and policies used to value trades.
 
-    Assign public properties to change inputs: curves, curve_configurations,
-    credit_curve_configurations, fixings, quotes, fx, quote_level, csa_policy,
+    Set the market inputs through curves, credit_curve_configurations,
+    fixings, quotes, fx, quote_level, csa_policy,
     fixed_income_policy, volatility_surface_configurations,
     volatility_cube_configurations, simulation_configurations, and
     pricer_configurations. Set anchor_fixings to select the historical fixing policy.
@@ -756,7 +763,10 @@ class PricingContext:
 
     @property
     def curves(self) -> list[CurveConfiguration]:
-        """Curve construction inputs. Assign a new collection to rebuild the market."""
+        """Return copies of the curve definitions used to construct the market.
+
+        Assign the updated list to this property to rebuild market data.
+        """
         ...
 
     @curves.setter
@@ -766,7 +776,7 @@ class PricingContext:
         Parameters
         ----------
         value : Sequence[CurveConfiguration]
-            New curve definitions; equivalent to assigning curve_configurations.
+            New bootstrap, explicit-rate, or composite curve definitions.
         """
         ...
 
@@ -1173,7 +1183,12 @@ class PricingContext:
         """
         ...
 
-    def run_xva(self, config: Any, netting_sets: Any) -> XvaResult:
+    def run_xva(
+        self,
+        config: XvaConfig,
+        netting_sets: Sequence[NettingSet],
+        include_cs01: bool = ...,
+    ) -> XvaResult:
         """Run native exposure simulation and XVA on the active market view.
 
         Parameters
@@ -1185,7 +1200,11 @@ class PricingContext:
         netting_sets : sequence of NettingSet
             Typed client portfolios with distinct names and their own CSA terms.
             Only instruments supported by NettingSet's native claim conversion are
-            accepted; Python pricer registrations are not used for this conversion.
+            accepted. Python pricer registrations do not affect this conversion.
+        include_cs01 : bool, optional
+            Defaults to False. True projects CVA survival derivatives onto each
+            calibrated CDS par spread and populates ``XvaResult.cs01``. Netting
+            sets with a flat credit spread contribute no CDS rows.
 
         Returns
         -------
@@ -1201,27 +1220,8 @@ class PricingContext:
         QuantSupportError
             If the context is uninitialized, netting-set names are duplicated, claim
             conversion fails, model or market dependencies are missing, or engine
-            construction or execution fails.
-        """
-        ...
-
-    @property
-    def curve_configurations(self) -> list[CurveConfiguration]:
-        """Copied curve inputs, including bootstrap, explicit-rate, and composite definitions.
-
-        Assign a new sequence to replace the inputs and invalidate constructed market
-        data. Mutating the returned list does not update this context. Alias: curves.
-        """
-        ...
-
-    @curve_configurations.setter
-    def curve_configurations(self, value: Sequence[CurveConfiguration]) -> None:
-        """Replace curve inputs and invalidate constructed market data.
-
-        Parameters
-        ----------
-        value : Sequence[CurveConfiguration]
-            New bootstrap, explicit-rate, or composite curve definitions.
+            construction or execution fails. Rate curves require direct discount
+            factors or a calibration Jacobian mapping quotes to discount factors.
         """
         ...
 
@@ -1568,7 +1568,7 @@ class Trade:
         MakeTrade.build_using for a relative execution date.
     side : Side or str, optional
         Direction, defaulting to Side.LongReceive when None. Strings accept
-        LongReceive, Long, Receive, PayShort, Pay, or Short, case-insensitively.
+        LongReceive, Long, Receive, ShortPay, Pay, or Short, case-insensitively.
         Use side, not a negative amount, to reverse a position.
     notional : float, optional
         Finite non-negative position amount in the instrument's notional currency.
@@ -1937,7 +1937,7 @@ class EvaluationResults:
         the constructor stores the supplied scalar without computing a value.
     yield_to_maturity : float, optional
         Yield in decimal annual rate units under the pricer's convention. Defaults
-        to None. The ytm property aliases this field.
+        to None.
     modified_duration : float, optional
         Modified duration under the pricer's yield/time convention. Defaults to None.
     z_spread : float, optional
@@ -2021,11 +2021,6 @@ class EvaluationResults:
         ...
 
     @property
-    def ytm(self) -> Any:
-        """Alias for `yield_to_maturity`."""
-        ...
-
-    @property
     def oas(self) -> Any:
         """OAS, if requested and supported by the pricer."""
         ...
@@ -2087,7 +2082,12 @@ class EvaluationResults:
 
     @property
     def cashflow_summary(self) -> DataFrame | None:
-        """Payments grouped by datetime payment_date and currency, with interest, capital, other and total."""
+        """Group signed payments by payment date and currency.
+
+        Coupon payments contribute to ``interest``, redemptions and disbursements
+        to ``capital``, and fixed fees (``ConstantAmount``) to ``other``.
+        The ``total`` column sums all three amounts.
+        """
         ...
 
     @property

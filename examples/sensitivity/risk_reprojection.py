@@ -1,4 +1,4 @@
-"""Compare deposit, OIS and post-bootstrap zero-rate risk for one EUR swap.
+"""Report EUR swap sensitivities by deposit rate, par OIS rate and zero rate.
 
 Run with a binding built from this checkout:
     python examples/sensitivity/risk_reprojection.py
@@ -7,8 +7,8 @@ Run with a binding built from this checkout:
 import quantsupport as qs
 
 
-def main():
-    reference = qs.Date(2026, 1, 15)
+def deposit_market(reference):
+    """Bootstrap the €STR curve from two simple deposit rates."""
     observations = [
         {"identifier": "FixedRateDeposit_EUR_ESTR_1Y", "mid": 0.03},
         {"identifier": "FixedRateDeposit_EUR_ESTR_2Y", "mid": 0.04},
@@ -28,11 +28,14 @@ def main():
             enable_extrapolation=True,
         )
     ]
-    context = qs.PricingContext(
+    return qs.PricingContext(
         quotes,
         curves,
         csa_policy=qs.SingleCurveCSADiscountPolicy("EUR", "ESTR"),
     )
+
+
+def receive_fixed_swap(reference):
     swap = qs.Swap(
         identifier="EUR-ESTR-18M",
         start_date=reference + "2D",
@@ -42,53 +45,56 @@ def main():
         currency="EUR",
         market_index="ESTR",
     )
-    trade = qs.Trade(swap, reference, qs.Side.LongReceive)
+    return qs.Trade(swap, reference, qs.Side.LongReceive)
+
+
+def ois_risk(context):
+    """Derive par OIS rates from the curve fitted to deposits."""
+    return context.reproject_risk(["OIS_EUR_ESTR_1Y", "OIS_EUR_ESTR_2Y"])
+
+
+def zero_rate_risk(context):
+    """Use continuously compounded zero rates at the curve's future nodes."""
+    grid = qs.ZeroRateRisk(
+        "ESTR",
+        day_counter="Actual365",
+        compounding="Continuous",
+        frequency="Annual",
+    )
+    return context.with_zero_rate_risk([grid])
+
+
+def main():
+    reference = qs.Date(2026, 1, 15)
+    context = deposit_market(reference)
+    trade = receive_fixed_swap(reference)
     requests = [qs.Request.Value, qs.Request.Sensitivities]
 
     with context:
-        native = context.evaluate(trade, requests)
-
-        # The OIS quotes used for reporting need not be in the quote store.
-        projected = context.reproject_risk(["OIS_EUR_ESTR_1Y", "OIS_EUR_ESTR_2Y"])
-
-        # Omit dates to use the bootstrapped curve's future nodes. To choose a
-        # grid, pass dates=[reference + "1Y", reference + "2Y"] to ZeroRateRisk.
-        zeros = context.with_zero_rate_risk(
-            [
-                qs.ZeroRateRisk(
-                    "ESTR",
-                    day_counter="Actual365",
-                    compounding="Continuous",
-                    frequency="Annual",
-                )
-            ]
-        )
-
-    report("Original deposit quote risk", native)
+        deposit_result = trade.evaluate(requests)
+        views = [
+            ("Reprojected OIS quote risk", ois_risk(context)),
+            ("Post-bootstrap zero-rate risk", zero_rate_risk(context)),
+        ]
+    print(f"Receive-fixed swap NPV is EUR {deposit_result.price:,.2f}.")
+    report("Deposit quote risk", deposit_result)
 
     # Each view keeps its own copy of the market, so it works after the original
     # `with context:` block has ended.
-    for label, view in [
-        ("Reprojected OIS quote risk", projected),
-        ("Post-bootstrap zero-rate risk", zeros),
-    ]:
+    for label, view in views:
         with view:
-            print(f"\n{label}: implied reporting quotes")
-            for pillar, value in zip(view.target_labels, view.target_values):
-                print(f"  {pillar}: {100 * value:.6f}%")
-            result = view.evaluate(trade, requests)
-            assert result.price == native.price
-            assert set(result.sensitivities["pillar"]) == set(view.target_labels)
-            report(label, result)
-
-    print("\nVerified: all three risk bases produce exactly the same NPV.")
+            result = trade.evaluate(requests)
+            implied_rates = dict(zip(view.target_labels, view.target_values))
+        report(label, result, implied_rates)
 
 
-def report(label, result):
-    print(f"\n{label}: NPV = {result.price:.6f} EUR")
-    table = result.sensitivities.copy()
-    # All three bases here use annual decimal rates: +1 bp means +0.0001.
-    table["+1 bp P&L (EUR)"] = table["value"] * 1e-4
+def report(label, result, implied_rates=None):
+    """Show signed first-order P&L for a one-basis-point rise in each rate."""
+    table = result.sensitivities.rename(columns={"value": "dPV/dRate"})
+    if implied_rates is not None:
+        table["Implied rate (%)"] = table["pillar"].map(implied_rates) * 100
+    table["+1 bp P&L (EUR)"] = table["dPV/dRate"] * 1e-4
+    print(f"\n{label}")
     print(table.to_string(index=False, float_format=lambda value: f"{value:.6f}"))
 
 

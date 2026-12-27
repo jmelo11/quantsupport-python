@@ -1,16 +1,14 @@
 //! Explicit Python makers; construction completes before a product can be traded.
 
-use crate::{
-    common::conversion::{
-        extract_business_day_convention, extract_calendar, extract_date, extract_market_index,
-        extract_period, from_py, qs_err,
-    },
-    instruments::{coupons::CouponDefinition, products::CallScheduleEntry as PyCallScheduleEntry},
-    pricing::context::PricingContext,
-};
+use std::{collections::HashMap, ffi::CString};
+
 use pyo3::{
-    prelude::*,
-    types::{PyDict, PyList, PyTuple, PyType},
+    pyclass, pymethods,
+    types::{
+        PyAnyMethods, PyDict, PyDictMethods, PyList, PyListMethods, PyModule, PyModuleMethods,
+        PyTuple, PyTupleMethods, PyType, PyTypeMethods,
+    },
+    Bound, Py, PyAny, PyResult, Python,
 };
 use quantsupport::{
     prelude::{
@@ -19,7 +17,15 @@ use quantsupport::{
     },
     time::calendars::nullcalendar::NullCalendar,
 };
-use std::{collections::HashMap, ffi::CString};
+
+use crate::{
+    common::conversion::{
+        extract_business_day_convention, extract_calendar, extract_date, extract_market_index,
+        extract_period, from_py, qs_err,
+    },
+    instruments::{coupons::CouponDefinition, products::CallScheduleEntry as PyCallScheduleEntry},
+    pricing::context::PricingContext,
+};
 
 /// Reusable construction parameters shared by the named product makers.
 /// Makers are not instruments and cannot be placed into a Trade.
@@ -339,7 +345,7 @@ impl MakeInstrument {
                     rate,
                 ));
             }
-            let configuration = PrepaymentModelConfiguration::CprCurve(values);
+            let configuration = PrepaymentModelConfiguration::CPRCurve(values);
             parameters.set_item(
                 "prepayment",
                 pythonize::pythonize(py, &configuration).map_err(qs_err)?,

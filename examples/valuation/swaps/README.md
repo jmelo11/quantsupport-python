@@ -1,23 +1,24 @@
 # Swap valuation
 
-| Notebook | Workflow |
+Start with the five-year USD swap, then use the same pricing workflow to
+quote other maturities or handle payments in a second currency.
+
+| Notebook | What you will do |
 | --- | --- |
-| [tour.ipynb](tour.ipynb) | Market inputs, conventions, contract/position terms, requests and result units |
-| [par_swap.ipynb](par_swap.ipynb) | Solve the fixed coupon and reprice at zero PV |
-| [currency_conversion.ipynb](currency_conversion.ipynb) | Value CLP payments in USD under USD collateral and reconcile PV |
+| [tour.ipynb](tour.ipynb) | Define the contract and trade side, then read the USD value, signed payments and quote sensitivities |
+| [par_swap.ipynb](par_swap.ipynb) | Request the par fixed coupon and build a table of quotes from one to ten years |
+| [currency_conversion.ipynb](currency_conversion.ipynb) | Value an ICP swap under USD collateral and read its CLP payment schedule |
 
 The local [market_data.py](market_data.py) loads illustrative USD/SOFR inputs
-from the local [rate snapshot](../../data/hullwhite) and USD/CLP inputs from
+from the [rate snapshot](../../data/hullwhite) and USD/CLP inputs from
 the [bootstrap snapshot](../../data/bootstrap).
-It loads curves without volatility inputs because these swap valuations use curves.
 
-The studies explicitly verify signed discounted cashflows, reversed positions,
-the fixed-leg annuity/par-coupon identity, FX reciprocity, and cancellation of
-matching principal exchanges. CLP cashflows remain labelled CLP even though
-the USD-collateralized native position PV is already reported in USD.
+Use `Request.FairRate(0)` for the fixed leg of these swaps. The rate is a
+decimal, so a coupon of `0.04` means 4%. For the CLP swap, `result.price`
+is already in USD and `result.cashflows` retains the payment currency.
 
-Follow the [shared setup](../../README.md#install-and-run), then run this product
-folder from the repository root:
+Follow the [shared setup](../../README.md#install-and-run) and run the following command
+from the repository root.
 
 ```bash
 python examples/run_notebooks.py valuation/swaps

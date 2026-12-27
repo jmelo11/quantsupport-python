@@ -16,6 +16,23 @@ def underlying_script(bond):
     calls on the supplied bond are left out of the script.
     """
     terms = bond.to_dict()
+    dates = _accrual_dates(terms)
+    events = [
+        _payment_event(terms, period, start, end, end == dates[-1])
+        for period, (start, end) in enumerate(zip(dates, dates[1:]))
+    ]
+    return qs.ScriptedProduct.from_dict(
+        {
+            "name": "STEPPED-UNDERLYING",
+            "currency": qs.Currency.USD,
+            "result_variable": "bond",
+            "events": events,
+        }
+    )
+
+
+def _accrual_dates(terms):
+    """Build the thirteen unadjusted boundaries of the twelve coupon periods."""
     start = qs.Date.parse(terms["start_date"])
     if (
         str(start + "6Y") != terms["maturity_date"]
@@ -27,63 +44,49 @@ def underlying_script(bond):
             "This translator only supports the tutorial's six-year semiannual USD note"
         )
 
-    dates = [start + qs.Period(6 * period, qs.TimeUnit.Months) for period in range(13)]
+    return [start + qs.Period(6 * period, qs.TimeUnit.Months) for period in range(13)]
+
+
+def _coupon_terms(coupon, start, end):
+    """Return the script rate expression and its contractual day counter."""
+    if "FixedRateCoupon" in coupon:
+        return str(coupon["FixedRateCoupon"]["rate"]["rate"]), "Actual365"
+
+    floating = coupon.get("OptionEmbeddedCoupon", coupon.get("FloatingRateCoupon"))
+    if floating is None:
+        raise ValueError("Unsupported tutorial coupon definition")
+    if floating["index"] != "SOFR" or floating["day_counter"] != "Actual360":
+        raise ValueError("Floating coupons require SOFR and Actual/360")
+
+    observation = f'RateIndex("SOFR", "{start}", "{end}")'
+    payoff = (
+        _payoff_expression(floating["payoff"], observation)
+        if "OptionEmbeddedCoupon" in coupon
+        else observation
+    )
+    return f"({payoff} + {floating['spread']})", floating["day_counter"]
+
+
+def _payment_event(terms, period, start, end, final_payment):
+    """Accrue on opening principal and repay its reduction at period end."""
     coupons = terms["coupons"]
     percentages = terms["notional_percentages"]
-    events = []
-    for period, (accrual_start, end) in enumerate(zip(dates, dates[1:])):
-        coupon = coupons[min(period, len(coupons) - 1)]
-        outstanding = percentages[min(period, len(percentages) - 1)]
-        next_outstanding = (
-            percentages[min(period + 1, len(percentages) - 1)]
-            if period < len(dates) - 2
-            else 0.0
-        )
-        principal = terms["notional"] * (outstanding - next_outstanding)
-        if "FixedRateCoupon" in coupon:
-            rate = str(coupon["FixedRateCoupon"]["rate"]["rate"])
-            day_counter = terms["coupon_day_counter"]
-        elif "OptionEmbeddedCoupon" in coupon or "FloatingRateCoupon" in coupon:
-            kind = (
-                "OptionEmbeddedCoupon"
-                if "OptionEmbeddedCoupon" in coupon
-                else "FloatingRateCoupon"
-            )
-            floating = coupon[kind]
-            if floating["index"] != "SOFR":
-                raise ValueError("The tutorial floating coupon requires SOFR")
-            observation = f'RateIndex("SOFR", "{accrual_start}", "{end}")'
-            payoff = (
-                _payoff_expression(floating["payoff"], observation)
-                if kind == "OptionEmbeddedCoupon"
-                else observation
-            )
-            rate = f"({payoff} + {floating['spread']})"
-            day_counter = floating["day_counter"]
-            if day_counter != "Actual360":
-                raise ValueError("The tutorial floating coupon requires Actual360")
-        else:
-            raise ValueError("Unsupported tutorial coupon definition")
-        initialization = "bond = 0; " if period == 0 else ""
-        events.append(
-            {
-                "date": str(accrual_start),
-                "code": (
-                    f'{initialization}accrual = cvg("{accrual_start}", "{end}", "{day_counter}"); '
-                    f"rate = {rate}; "
-                    f"bond pays {terms['notional'] * outstanding} * rate * accrual "
-                    f'+ {principal} on "{end}";'
-                ),
-            }
-        )
-    return qs.ScriptedProduct.from_dict(
-        {
-            "name": "STEPPED-UNDERLYING",
-            "currency": qs.Currency.USD,
-            "result_variable": "bond",
-            "events": events,
-        }
-    )
+    # The last coupon and outstanding fraction repeat until maturity.
+    coupon = coupons[min(period, len(coupons) - 1)]
+    rate, day_counter = _coupon_terms(coupon, start, end)
+    opening = percentages[min(period, len(percentages) - 1)]
+    closing = 0.0 if final_payment else percentages[min(period + 1, len(percentages) - 1)]
+    principal = terms["notional"] * (opening - closing)
+    initialization = "bond = 0; " if period == 0 else ""
+    return {
+        "date": str(start),
+        "code": (
+            f'{initialization}accrual = cvg("{start}", "{end}", "{day_counter}"); '
+            f"rate = {rate}; "
+            f"bond pays {terms['notional'] * opening} * rate * accrual "
+            f'+ {principal} on "{end}";'
+        ),
+    }
 
 
 def _payoff_expression(payoff, observation):

@@ -3,9 +3,13 @@
 from typing import Any
 
 import quantsupport as qs
+from pandas import DataFrame
 from typing_extensions import assert_type
 
+assert_type(qs.MarketIndex.IBR, qs.MarketIndex)
+assert_type(qs.Calendar.Colombia, qs.Calendar)
 assert_type(qs.Currency.EUR, qs.Currency)
+assert_type(qs.Side.ShortPay, qs.Side)
 assert_type(qs.MarketIndex.EURIBOR12m, qs.MarketIndex)
 assert_type(qs.MarketIndex.other(name="FUNDING"), qs.MarketIndex)
 assert_type(qs.Frequency.Monthly, qs.Frequency)
@@ -24,6 +28,7 @@ assert_type(
 start = qs.Date(year=2026, month=2, day=24)
 period = qs.Period(length=30, units=qs.TimeUnit.Years)
 assert_type(start + period, qs.Date)
+assert_type(qs.InterestRate.implied_rate(1.05, start, start + period), qs.InterestRate)
 assert_type((start + period) - start, int)
 assert_type(qs.Period.from_frequency(freq=qs.Frequency.Monthly), qs.Period)
 calendar = qs.Calendar.TARGET
@@ -93,10 +98,19 @@ def inspect_contract(loan: qs.Loan) -> None:
 
 
 assert_type(qs.Calendar.TARGET, qs.Calendar)
+assert_type(qs.Calendar.ChileBanking, qs.Calendar)
+assert_type(
+    qs.ForwardMarketConfiguration(
+        start + period,
+        volatility_roll="ForwardVariance",
+        volatility_day_counter=qs.DayCounter.Thirty360,
+    ),
+    qs.ForwardMarketConfiguration,
+)
 assert_type(
     qs.Calendar.TARGET.business_days_between(from_=start, to=start + period), int
 )
-assert_type(qs.Calendar.UnitedStates(market=qs.UnitedStatesMarket.Sofr), qs.Calendar)
+assert_type(qs.Calendar.UnitedStates(market=qs.UnitedStatesMarket.SOFR), qs.Calendar)
 assert_type(
     qs.Calendar.JointCalendar(
         calendars=[qs.Calendar.TARGET, qs.Calendar.Japan],
@@ -116,6 +130,9 @@ def scoped_market(context: qs.PricingContext) -> None:
             )
         ]
     )
+    exact = qs.Shock.exact("OIS_USD_SOFR_1Y", 0.0001, qs.ScenarioType.Absolute)
+    assert_type(exact.is_exact, bool)
+    assert_type(exact.matches("OIS_USD_SOFR_2Y"), bool)
     assert_type(scenario.shocks, list[qs.Shock])
     assert_type(scenario.shocks[0], qs.Shock)
     assert_type(scenario.shocks[0].target, str)
@@ -124,6 +141,15 @@ def scoped_market(context: qs.PricingContext) -> None:
     with context, scenario as active:
         assert_type(active, qs.Scenario)
         assert_type(context.curve(index=qs.MarketIndex.ESTR), qs.DiscountCurve)
+
+
+def credit_risk(
+    context: qs.PricingContext, config: qs.XvaConfig, agreement: qs.NettingSet
+) -> None:
+    result = context.run_xva(config, [agreement], include_cs01=True)
+    assert_type(result.cs01, DataFrame)
+    assert_type(result.sensitivities, DataFrame)
+    assert_type(result.exposures, list[qs.ExposureProfile])
 
 
 def constant_contracts() -> None:

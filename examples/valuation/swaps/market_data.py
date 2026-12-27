@@ -1,9 +1,7 @@
-"""File loading for the notebooks; pricing stays in the notebook cells.
+"""Load SOFR inputs for USD swaps and the curves for CLP swaps under USD collateral.
 
-Paths are relative to this module, never the shell's working directory. The
-markets are the repository's illustrative 2026-02-24 Hull-White and bootstrap
-snapshots, not live feeds. This module is example code, not part of the installed
-binding.
+The examples use the illustrative market of 24 February 2026.
+Paths are relative to this module so the data can be loaded from any directory.
 """
 
 import json
@@ -19,22 +17,22 @@ MULTI_CURRENCY_MARKET_DATA = EXAMPLES / "data" / "bootstrap"
 
 @dataclass
 class MarketInputs:
-    """Raw market inputs; a PricingContext builds curves and surfaces from them."""
+    """Quotes, instrument conventions and collateral policy for the pricing context."""
 
     quotes: qs.QuoteStore
     curves: list[qs.CurveConfiguration]
     csa_policy: qs.SingleCurveCSADiscountPolicy
 
 
-def load_market():
+def load_market() -> MarketInputs:
     """Load fresh typed inputs from the shared USD/SOFR example data."""
     return MarketInputs(
         quotes=qs.QuoteStore.from_dict(
-            json.loads(Path(MARKET_DATA / "quotes.json").read_text(encoding="utf-8"))
+            json.loads((MARKET_DATA / "quotes.json").read_text(encoding="utf-8"))
         ),
         curves=qs.CurveConfiguration.from_dict_list(
             json.loads(
-                Path(MARKET_DATA / "curve_specs.json").read_text(encoding="utf-8")
+                (MARKET_DATA / "curve_specs.json").read_text(encoding="utf-8")
             )
         ),
         csa_policy=qs.SingleCurveCSADiscountPolicy(
@@ -43,7 +41,7 @@ def load_market():
     )
 
 
-def load_currency_market():
+def load_currency_market() -> MarketInputs:
     """Load USD/CLP curve inputs for the currency-conversion walkthrough."""
     indices = (
         "SOFR",
@@ -52,7 +50,7 @@ def load_currency_market():
     )
     curves = qs.CurveConfiguration.from_dict_list(
         json.loads(
-            Path(MULTI_CURRENCY_MARKET_DATA / "curve_specs.json").read_text(
+            (MULTI_CURRENCY_MARKET_DATA / "curve_specs.json").read_text(
                 encoding="utf-8"
             )
         )
@@ -60,7 +58,7 @@ def load_currency_market():
     return MarketInputs(
         quotes=qs.QuoteStore.from_dict(
             json.loads(
-                Path(MULTI_CURRENCY_MARKET_DATA / "quotes.json").read_text(
+                (MULTI_CURRENCY_MARKET_DATA / "quotes.json").read_text(
                     encoding="utf-8"
                 )
             )

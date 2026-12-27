@@ -109,12 +109,6 @@ impl ScriptedProduct {
     fn name(&self) -> &str {
         &self.name
     }
-
-    /// Product identifier (an alias for name).
-    #[getter]
-    fn identifier(&self) -> &str {
-        &self.name
-    }
 }
 
 crate::common::representation::impl_dict_protocol!(ScriptedProduct);

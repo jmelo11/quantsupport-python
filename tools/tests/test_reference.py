@@ -319,9 +319,29 @@ class GuideAndStudyTests(unittest.TestCase):
                     len((ROOT / f"docs/{binding}/guide/{chapter}.rst").read_text()),
                     3000,
                 )
-        self.assertEqual(len(guide_snippets()), 12)
-        for code in guide_snippets().values():
-            ast.parse(code)
+
+    def test_executable_guide_examples_cover_required_topics(self):
+        required_examples = {
+            "guide-python-swap",
+            "guide-python-bootstrap",
+            "guide-python-history",
+            "guide-python-bond",
+            "guide-python-loan",
+            "guide-python-optionlets",
+            "guide-python-swaption",
+            "guide-python-accrual",
+            "guide-python-script",
+            "guide-python-scenario",
+            "guide-python-risk-basis",
+            "guide-python-xva",
+            "guide-python-extension",
+        }
+        snippets = guide_snippets()
+        missing = required_examples - snippets.keys()
+        self.assertFalse(missing, f"Missing guide examples: {sorted(missing)}")
+        for name, code in snippets.items():
+            with self.subTest(example=name):
+                self.assertTrue(ast.parse(code, filename=name).body, "Empty example")
 
     def test_every_canonical_notebook_has_a_financial_topic_and_local_page(self):
         entries = [entry for group in STUDIES.values() for entry in group]

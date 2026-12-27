@@ -6,16 +6,30 @@
 //! [`SingleCurveCSADiscountPolicy`]. Entering the `with` block enables request-driven market construction;
 //! leaving it stops the capture and releases all constructed market data.
 
+mod dispatch;
+mod script;
+
+use std::{borrow::Cow, collections::HashMap};
+
+use pyo3::{
+    pyclass, pymethods,
+    types::{PyAnyMethods, PyType},
+    Bound, IntoPyObject, Py, PyAny, PyClassInitializer, PyRef, PyResult, Python,
+};
+use quantsupport::{
+    prelude::{
+        ConstructedElementRequest, ConstructedElementStore,
+        EvaluationResults as QsEvaluationResults, FixedIncomeDiscountPolicy, Level, MarketData,
+        MarketDataProvider, MarketDataRequest, PortfolioPricer, Pricer,
+        PricingContext as QsPricingContext, QSError, QuoteSelector, QuoteStore as QsQuoteStore,
+        Recording, Request as QsRequest, RiskContext as QsRiskContext, XVAEngine,
+    },
+    utils::errors::Result as QsResult,
+};
+
 use crate::{
     common::conversion::{extract_level, extract_market_index, extract_requests, qs_err},
-    instruments::{
-        products::{
-            BasisSwap, CapFloorPy, CapletFloorletPy, CreditDefaultSwapPy, CrossCurrencySwap,
-            EquityOption, FixFloatCrossCurrencySwap, FixedRateBond, FixedRateDeposit,
-            FloatingRateNote, FxForwardPy, FxOptionPy, RateFuturesPy, SteppedCouponBond, Swap,
-        },
-        scripting::ScriptedProduct,
-    },
+    instruments::{products::RateFuturesPy, scripting::ScriptedProduct},
     market::{
         forward::ForwardMarketConfiguration,
         scenario::{enter_context, exit_context, market_view},
@@ -38,33 +52,11 @@ use crate::{
     time::Date,
     xva::{NettingSet, XvaConfig, XvaResult},
 };
-use pyo3::{prelude::*, types::PyType};
-use quantsupport::{
-    prelude::{
-        BackwardFourierEvolutionBondPricer, BasisSwap as QsBasisSwap, BasisSwapTrade,
-        BlackEuropeanOptionPricer, BondPricer, CalibrationSource, CdsPricer,
-        ClosedFormBlackCapPricer, ClosedFormBlackCapletPricer, ConstructedElementRequest,
-        ConstructedElementStore, DayCounter, DiscountedCashflowPricer,
-        EvaluationResults as QsEvaluationResults, FixFloatCrossCurrencySwap as QsFixFloatXccy,
-        FixFloatCrossCurrencySwapTrade, FixedIncomeDiscountPolicy,
-        FixedRateDeposit as QsFixedRateDeposit, FixedRateDepositTrade, FloatFloatCrossCurrencySwap,
-        FloatFloatCrossCurrencySwapTrade, FloatingRateNote as QsFloatingRateNote,
-        FloatingRateNoteTrade, FxEuropeanOptionPricer, FxForwardPricer, InstrumentType, Level,
-        LgmMarketModel, LgmRateModel, LoanPricer, MarketData, MarketDataProvider,
-        MarketDataRequest, ModelConfiguration, ParameterSource, PortfolioPricer, Pricer,
-        PricerImplementation, PricingContext as QsPricingContext, QSError, QuoteSelector,
-        QuoteStore as QsQuoteStore, RateFuturesPricer, Recorded, Recording, Request as QsRequest,
-        RiskContext as QsRiskContext, Scalar, ScriptEngine, Swap as QsSwap, SwapTrade,
-        TreeBasedBondPricer, XvaEngine,
-    },
-    utils::errors::Result as QsResult,
-};
-use std::{borrow::Cow, collections::HashMap};
 
 /// Market inputs and policies used to value trades.
 ///
-/// Assign public properties to change inputs: curves, curve_configurations,
-/// credit_curve_configurations, fixings, quotes, fx, quote_level, csa_policy,
+/// Set the market inputs through curves, credit_curve_configurations,
+/// fixings, quotes, fx, quote_level, csa_policy,
 /// fixed_income_policy, volatility_surface_configurations,
 /// volatility_cube_configurations, simulation_configurations, and
 /// pricer_configurations. Set anchor_fixings to select the historical fixing policy.
@@ -539,9 +531,9 @@ impl PricingContext {
         .into()
     }
 
-    /// The original curve configurations (bootstrap inputs).
+    /// Curve construction inputs. Assign a new collection to rebuild the market.
     #[getter]
-    fn curve_configurations(&self) -> Vec<CurveConfiguration> {
+    fn curves(&self) -> Vec<CurveConfiguration> {
         self.inner
             .curve_configurations()
             .iter()
@@ -668,7 +660,7 @@ impl PricingContext {
     }
 
     #[setter]
-    fn set_curve_configurations(&mut self, value: Vec<CurveConfiguration>) -> PyResult<()> {
+    fn set_curves(&mut self, value: Vec<CurveConfiguration>) -> PyResult<()> {
         self.update_market_inputs(|context| {
             context.with_curve_configurations(
                 value
@@ -749,17 +741,6 @@ impl PricingContext {
                     .collect(),
             )
         })
-    }
-
-    /// Curve construction inputs. Assign a new collection to rebuild the market.
-    #[getter]
-    fn curves(&self) -> Vec<CurveConfiguration> {
-        self.curve_configurations()
-    }
-
-    #[setter]
-    fn set_curves(&mut self, value: Vec<CurveConfiguration>) -> PyResult<()> {
-        self.set_curve_configurations(value)
     }
 
     /// Resolves all configured discount curves in the active market view.
@@ -945,7 +926,7 @@ impl PricingContext {
     /// Returns the Python pricer selected for a trade, or `None` when built-in
     /// dispatch will be used.
     fn pricer_for(&self, py: Python<'_>, trade: &Bound<'_, PyAny>) -> PyResult<Option<Py<PyAny>>> {
-        self.python_pricers.pricer_for(py, trade)
+        self.python_pricers.resolve(py, trade)
     }
 
     fn __enter__(slf: Bound<'_, Self>) -> PyResult<Bound<'_, Self>> {
@@ -999,173 +980,7 @@ impl PricingContext {
         let script = script
             .extract::<ScriptedProduct>()
             .or_else(|_| ScriptedProduct::from_dict(script))?;
-        let discount_index = match script.discount_index() {
-            Some(index) => index.clone(),
-            None if script.currency() == self.inner.base_currency() => {
-                self.inner.base_index().clone()
-            }
-            None => {
-                return Err(crate::common::errors::invalid_value(
-                    "scripts outside the context base currency require an explicit discount_index",
-                ));
-            }
-        };
-        let mut assignments = HashMap::new();
-        for configuration in self.inner.pricer_configurations() {
-            for definition in self.inner.curve_configurations() {
-                let index = definition.market_index();
-                if let Some(model) = configuration.model(index) {
-                    if matches!(
-                        model,
-                        ModelConfiguration::Lgm { .. } | ModelConfiguration::HullWhite { .. }
-                    ) {
-                        assignments.insert(index.clone(), model.clone());
-                    }
-                }
-            }
-        }
-        for configuration in self.inner.simulation_configurations() {
-            if matches!(
-                configuration.model(),
-                ModelConfiguration::Lgm { .. } | ModelConfiguration::HullWhite { .. }
-            ) {
-                assignments.insert(
-                    configuration.market_index().clone(),
-                    configuration.model().clone(),
-                );
-            }
-        }
-        for configuration in script.models() {
-            assignments.insert(
-                configuration.market_index().clone(),
-                configuration.model().clone(),
-            );
-        }
-        if !assignments.contains_key(&discount_index) {
-            return Err(crate::common::errors::invalid_value(format!(
-                "no rate model configured for script discount index '{discount_index}'; supply script.models or context model configurations",
-            )));
-        }
-        let mut assignments: Vec<_> = assignments.into_iter().collect();
-        assignments.sort_by_key(|(index, _)| index.to_string());
-        let view = self.market_view()?;
-        let mut dependencies: Vec<_> = assignments
-            .iter()
-            .map(|(index, _)| ConstructedElementRequest::DiscountCurve {
-                market_index: index.clone(),
-            })
-            .collect();
-        for (_, model) in &assignments {
-            if let ModelConfiguration::Lgm {
-                parameter_source: ParameterSource::Calibrated(configuration),
-                ..
-            }
-            | ModelConfiguration::HullWhite {
-                parameter_source: ParameterSource::Calibrated(configuration),
-                ..
-            } = model
-            {
-                dependencies.push(match configuration.source() {
-                    CalibrationSource::Surface { market_index } => {
-                        ConstructedElementRequest::VolatilitySurface {
-                            market_index: market_index.clone(),
-                        }
-                    }
-                    CalibrationSource::Cube { market_index } => {
-                        ConstructedElementRequest::VolatilityCube {
-                            market_index: market_index.clone(),
-                        }
-                    }
-                });
-            }
-        }
-        let market = view
-            .handle_request(
-                &MarketDataRequest::default().with_constructed_elements_request(dependencies),
-            )
-            .map_err(qs_err)?;
-        let store = market.constructed_elements();
-        let elements = assignments
-            .iter()
-            .map(|(index, _)| {
-                store.discount_curve(index).ok_or_else(|| {
-                    crate::common::errors::invalid_value(format!(
-                        "no bootstrapped curve for script model '{index}'"
-                    ))
-                })
-            })
-            .collect::<PyResult<Vec<_>>>()?;
-        let curves: Vec<_> = elements.iter().map(|element| element.curve()).collect();
-        let reference_date = self.inner.evaluation_date();
-        let day_counter = store
-            .discount_curve(&discount_index)
-            .ok_or_else(|| {
-                crate::common::errors::not_found(format!(
-                    "no script discount curve '{discount_index}'"
-                ))
-            })?
-            .curve()
-            .day_counter()
-            .unwrap_or(DayCounter::Actual365);
-        let mut market_model = LgmMarketModel::new(
-            script.currency(),
-            discount_index.clone(),
-            reference_date,
-            day_counter,
-        )
-        .with_n_paths(n_paths)
-        .with_seed(seed);
-        for (((index, configuration), element), curve) in
-            assignments.iter().zip(&elements).zip(&curves)
-        {
-            let configuration = match configuration {
-                ModelConfiguration::HullWhite {
-                    alpha,
-                    parameter_source,
-                } => ModelConfiguration::Lgm {
-                    lambda: *alpha,
-                    parameter_source: parameter_source.clone(),
-                },
-                other => other.clone(),
-            };
-            let ModelConfiguration::Lgm { lambda, .. } = &configuration else {
-                return Err(crate::common::errors::invalid_value(format!(
-                    "script rate model '{index}' must be Lgm or HullWhite",
-                )));
-            };
-            if !lambda.is_finite() || *lambda < 0.0 {
-                return Err(crate::common::errors::invalid_value(
-                    "rate model mean reversion must be finite and non-negative",
-                ));
-            }
-            let plain_curve = element.to_f64_term_structure(day_counter).map_err(qs_err)?;
-            let resolved = LgmRateModel::from_configuration(
-                &configuration,
-                &plain_curve,
-                store,
-                &view,
-                self.inner.quote_level(),
-            )
-            .map_err(qs_err)?;
-            let schedule = resolved
-                .sigma_schedule()
-                .iter()
-                .map(|(time, sigma)| (*time, Recorded::scalar(*sigma)))
-                .collect();
-            let rate_model =
-                LgmRateModel::new_piecewise(Recorded::scalar(*lambda), schedule, &**curve)
-                    .map_err(qs_err)?;
-            market_model.add_curve_model(index.clone(), rate_model);
-        }
-        ScriptEngine::new(
-            script.event_stream()?,
-            reference_date,
-            script.currency(),
-            discount_index,
-        )
-        .map_err(qs_err)?
-        .evaluate(&mut market_model, script.result_variable())
-        .map_err(qs_err)
+        self.price_script(&script, n_paths, seed)
     }
 
     /// Evaluates a trade or portfolio through the context's pricing policies.
@@ -1180,12 +995,12 @@ impl PricingContext {
         requests: Option<Vec<Bound<'py, PyAny>>>,
     ) -> PyResult<Py<EvaluationResults>> {
         slf.require_initialized()?;
-        let reqs = match requests {
+        let requests = match requests {
             Some(objs) => extract_requests(&objs)?,
             None => vec![quantsupport::prelude::Request::Value],
         };
 
-        Self::evaluate_trade(slf, py, trade, &reqs)
+        Self::evaluate_trade(slf, py, trade, &requests)
     }
 
     /// Creates an owned context snapshot reporting risk against another instrument basket.
@@ -1226,37 +1041,44 @@ impl PricingContext {
         )
     }
 
-    /// Runs the XVA engine.
+    /// Simulate exposures, CVA and FVA for the selected netting sets.
     ///
     /// - `config`: an [`XvaConfig`] (models, paths, seed, frequency).
     /// - `netting_sets`: list of [`NettingSet`], each carrying its client's
     ///   [`crate::xva::CsaTerms`] (collateral treatment + credit/funding).
+    /// - `include_cs01`: project CVA risk onto par CDS spreads in currency per bp.
     #[allow(clippy::needless_pass_by_value)]
+    #[pyo3(signature = (config, netting_sets, include_cs01 = false))]
     fn run_xva(
         &self,
         py: Python<'_>,
         config: XvaConfig,
         netting_sets: Vec<Py<NettingSet>>,
+        include_cs01: bool,
     ) -> PyResult<XvaResult> {
         self.require_initialized()?;
 
-        let mut sets = HashMap::new();
-        for ns in &netting_sets {
-            let ns = ns.borrow(py);
-            if sets.contains_key(ns.name()) {
+        let market = self.market_view()?;
+        let mut sets = HashMap::with_capacity(netting_sets.len());
+        for netting_set in &netting_sets {
+            let netting_set = netting_set.borrow(py);
+            if sets.contains_key(netting_set.name()) {
                 return Err(crate::common::errors::invalid_value(format!(
                     "duplicate netting set name '{}'",
-                    ns.name()
+                    netting_set.name()
                 )));
             }
-            sets.insert(ns.name().to_string(), ns.build(py, &self.market_view()?)?);
+            sets.insert(netting_set.name().to_string(), netting_set.build(py)?);
         }
 
         let mut engine =
-            XvaEngine::with_market_provider(&self.inner, &self.market_view()?, config.inner)
-                .map_err(qs_err)?;
-        let result = engine.run(&mut sets).map_err(qs_err)?;
-        Ok(XvaResult::from_qs(&result))
+            XVAEngine::with_market_provider(&self.inner, &market, config.inner).map_err(qs_err)?;
+        let (result, cs01) = if include_cs01 {
+            engine.run_with_cs01(&mut sets).map_err(qs_err)?
+        } else {
+            (engine.run(&mut sets).map_err(qs_err)?, Vec::new())
+        };
+        Ok(XvaResult::from_qs(&result, cs01))
     }
 }
 
@@ -1267,11 +1089,11 @@ impl PricingContext {
         slf: PyRef<'py, Self>,
         py: Python<'py>,
         trade: &Bound<'py, PyAny>,
-        reqs: &[QsRequest],
+        requests: &[QsRequest],
     ) -> PyResult<Py<EvaluationResults>> {
         if let Some(pricer) = slf.python_pricers.resolve(py, trade)? {
             let context = slf.into_pyobject(py)?;
-            return call_pricer(py, &pricer, trade, reqs, context.as_any());
+            return call_pricer(py, &pricer, trade, requests, context.as_any());
         }
 
         if let Ok(portfolio) = trade.extract::<PyRef<'_, Portfolio>>() {
@@ -1282,219 +1104,14 @@ impl PricingContext {
                 context: context.clone().unbind(),
             });
             let result = pricer
-                .evaluate(portfolio.native(), reqs, &market)
+                .evaluate(portfolio.native(), requests, &market)
                 .map_err(qs_err)?;
-            return Py::new(py, EvaluationResults::from_qs(&result));
+            return Py::new(py, EvaluationResults::from_qs(&result)?);
         }
 
         let market = slf.market_view()?;
-        let result = slf.evaluate_native_trade(py, trade, reqs, &market)?;
-        Py::new(py, EvaluationResults::from_qs(&result))
-    }
-
-    /// Keeps built-in trade results numeric until the Python API boundary.
-    fn evaluate_native_trade<'py>(
-        &self,
-        py: Python<'py>,
-        trade: &Bound<'py, PyAny>,
-        reqs: &[QsRequest],
-        market: &impl MarketDataProvider,
-    ) -> PyResult<QsEvaluationResults> {
-        // Native pricers start a fresh compiler capture for market inputs.
-        // Construct contractual amounts and rates as detached numeric values,
-        // making fixed contract terms appear sensitive to unrelated quotes.
-        Recording::stop();
-
-        let position = trade.extract::<PyRef<'_, Trade>>().map_err(|_| {
-            pyo3::exceptions::PyTypeError::new_err(
-                "native pricing requires Trade(instrument, trade_date, side), not a bare instrument"
-            )
-        })?;
-        let instrument = position.instrument_bound(py);
-
-        if let Ok(loan) = instrument.extract::<crate::instruments::loan::Loan>() {
-            let trade = loan.build_native_loan_trade(&position)?;
-            let mut pricer = self
-                .inner
-                .pricer_configuration(InstrumentType::Loan)
-                .map_or_else(|| Ok(LoanPricer::new()), LoanPricer::from_configuration)
-                .map_err(qs_err)?;
-            pricer.set_discount_policy(Box::new(self.build_loan_discount_policy()));
-            let result = pricer.evaluate(&trade, reqs, market).map_err(qs_err)?;
-            return Ok(result);
-        }
-
-        if let Ok(swap) = instrument.extract::<Swap>() {
-            let t = swap.build_trade_dual(&position)?;
-            let mut pricer =
-                DiscountedCashflowPricer::<QsSwap<Recorded>, SwapTrade<Recorded>>::new();
-            pricer.set_discount_policy(Box::new(self.inner.csa_policy()));
-            let result = pricer.evaluate(&t, reqs, market).map_err(qs_err)?;
-            return Ok(result);
-        }
-        if let Ok(xccy) = instrument.extract::<CrossCurrencySwap>() {
-            let t = xccy.build_trade_dual(&position)?;
-            let mut pricer = DiscountedCashflowPricer::<
-                FloatFloatCrossCurrencySwap<Recorded>,
-                FloatFloatCrossCurrencySwapTrade<Recorded>,
-            >::new();
-            pricer.set_discount_policy(Box::new(self.inner.csa_policy()));
-            let result = pricer.evaluate(&t, reqs, market).map_err(qs_err)?;
-            return Ok(result);
-        }
-        if let Ok(basis) = instrument.extract::<BasisSwap>() {
-            let t = basis.build_trade_dual(&position)?;
-            let mut pricer =
-                DiscountedCashflowPricer::<QsBasisSwap<Recorded>, BasisSwapTrade<Recorded>>::new();
-            pricer.set_discount_policy(Box::new(self.inner.csa_policy()));
-            let result = pricer.evaluate(&t, reqs, market).map_err(qs_err)?;
-            return Ok(result);
-        }
-        if let Ok(xccy) = instrument.extract::<FixFloatCrossCurrencySwap>() {
-            let t = xccy.build_trade_dual(&position)?;
-            let mut pricer = DiscountedCashflowPricer::<
-                QsFixFloatXccy<Recorded>,
-                FixFloatCrossCurrencySwapTrade<Recorded>,
-            >::new();
-            pricer.set_discount_policy(Box::new(self.inner.csa_policy()));
-            let result = pricer.evaluate(&t, reqs, market).map_err(qs_err)?;
-            return Ok(result);
-        }
-        if let Ok(bond) = instrument.extract::<FixedRateBond>() {
-            let t = bond.build_trade_dual(&position)?;
-            let mut pricer = BondPricer::new();
-            pricer.set_discount_policy(Box::new(self.bond_discount_policy(true)));
-            let result = pricer.evaluate(&t, reqs, market).map_err(qs_err)?;
-            return Ok(result);
-        }
-        if let Ok(bond) = instrument.extract::<SteppedCouponBond>() {
-            let t = bond.build_trade_dual(&position)?;
-            let res = match self
-                .inner
-                .pricer_configuration(InstrumentType::SteppedCouponBond)
-                .map(|configuration| configuration.pricer())
-            {
-                Some(PricerImplementation::BackwardFourierEvolution { .. }) => {
-                    let mut pricer = BackwardFourierEvolutionBondPricer::new();
-                    pricer.set_discount_policy(Box::new(self.bond_discount_policy(false)));
-                    pricer.evaluate(&t, reqs, market)
-                }
-                Some(PricerImplementation::TreeBased { .. }) => {
-                    let mut pricer = TreeBasedBondPricer::new();
-                    pricer.set_discount_policy(Box::new(self.bond_discount_policy(false)));
-                    pricer.evaluate(&t, reqs, market)
-                }
-                Some(other) => Err(quantsupport::prelude::QSError::InvalidValueErr(format!(
-                    "Configured pricer {other:?} cannot price a stepped-coupon bond"
-                ))),
-                None => Err(quantsupport::prelude::QSError::NotFoundErr(
-                    "SteppedCouponBond requires a pricer configuration".into(),
-                )),
-            }
-            .map_err(qs_err)?;
-            return Ok(res);
-        }
-        if let Ok(frn) = instrument.extract::<FloatingRateNote>() {
-            let t = frn.build_trade_dual(&position)?;
-            let mut pricer = DiscountedCashflowPricer::<
-                QsFloatingRateNote<Recorded>,
-                FloatingRateNoteTrade<Recorded>,
-            >::new();
-            pricer.set_discount_policy(Box::new(self.bond_discount_policy(true)));
-            let result = pricer.evaluate(&t, reqs, market).map_err(qs_err)?;
-            return Ok(result);
-        }
-        if let Ok(deposit) = instrument.extract::<FixedRateDeposit>() {
-            let t = deposit.build_trade_dual(&position)?;
-            let mut pricer = DiscountedCashflowPricer::<
-                QsFixedRateDeposit<Recorded>,
-                FixedRateDepositTrade<Recorded>,
-            >::new();
-            pricer.set_discount_policy(Box::new(self.bond_discount_policy(true)));
-            let result = pricer.evaluate(&t, reqs, market).map_err(qs_err)?;
-            return Ok(result);
-        }
-        if let Ok(fwd) = instrument.extract::<FxForwardPy>() {
-            let t = fwd.build_trade(&position)?;
-            let mut pricer = FxForwardPricer::new();
-            pricer.set_discount_policy(Box::new(self.inner.csa_policy()));
-            let result = pricer.evaluate(&t, reqs, market).map_err(qs_err)?;
-            return Ok(result);
-        }
-        if let Ok(opt) = instrument.extract::<FxOptionPy>() {
-            let t = opt.build_trade(&position)?;
-            let mut pricer = FxEuropeanOptionPricer::new();
-            pricer.set_discount_policy(Box::new(self.inner.csa_policy()));
-            let result = pricer.evaluate(&t, reqs, market).map_err(qs_err)?;
-            return Ok(result);
-        }
-        if let Ok(fwd) = instrument.extract::<crate::instruments::products::EquityForward>() {
-            let trade = fwd.build_trade(&position)?;
-            let mut pricer = quantsupport::prelude::EquityForwardPricer::new();
-            pricer.set_discount_policy(Box::new(self.inner.csa_policy()));
-            let result = pricer.evaluate(&trade, reqs, market).map_err(qs_err)?;
-            return Ok(result);
-        }
-        if let Ok(option) = instrument.extract::<crate::instruments::products::EuropeanSwaption>() {
-            let configuration = self
-                .inner
-                .pricer_configuration(InstrumentType::EuropeanSwaption)
-                .ok_or_else(|| {
-                    crate::common::errors::invalid_value(
-                        "EuropeanSwaption requires a pricer configuration",
-                    )
-                })?;
-            let mut pricer =
-                quantsupport::prelude::ClosedFormHullWhiteSwaptionPricer::from_configuration(
-                    configuration,
-                    &option.market_index,
-                )
-                .map_err(qs_err)?;
-            pricer.set_discount_policy(Box::new(self.inner.csa_policy()));
-            let trade = option.build_trade_dual(&position)?;
-            let result = pricer.evaluate(&trade, reqs, market).map_err(qs_err)?;
-            return Ok(result);
-        }
-        if let Ok(opt) = instrument.extract::<EquityOption>() {
-            let t = opt.build_trade(&position)?;
-            let mut pricer = BlackEuropeanOptionPricer::new();
-            pricer.set_discount_policy(Box::new(self.inner.csa_policy()));
-            let result = pricer.evaluate(&t, reqs, market).map_err(qs_err)?;
-            return Ok(result);
-        }
-        if let Ok(cds) = instrument.extract::<CreditDefaultSwapPy>() {
-            let t = cds.build_trade(&position)?;
-            let mut pricer = CdsPricer::new();
-            pricer.set_discount_policy(Box::new(self.inner.csa_policy()));
-            let result = pricer.evaluate(&t, reqs, market).map_err(qs_err)?;
-            return Ok(result);
-        }
-        if let Ok(cap) = instrument.extract::<CapFloorPy>() {
-            let t = cap.build_trade(&position)?;
-            let mut pricer = ClosedFormBlackCapPricer::new();
-            pricer.set_discount_policy(Box::new(self.inner.csa_policy()));
-            let result = pricer.evaluate(&t, reqs, market).map_err(qs_err)?;
-            return Ok(result);
-        }
-        if let Ok(caplet) = instrument.extract::<CapletFloorletPy>() {
-            let t = caplet.build_trade(&position)?;
-            let mut pricer = ClosedFormBlackCapletPricer::new();
-            pricer.set_discount_policy(Box::new(self.inner.csa_policy()));
-            let result = pricer.evaluate(&t, reqs, market).map_err(qs_err)?;
-            return Ok(result);
-        }
-        if let Ok(futures) = instrument.extract::<RateFuturesPy>() {
-            let t = futures.build_trade(&position)?;
-            let pricer = RateFuturesPricer::new();
-            let result = pricer.evaluate(&t, reqs, market).map_err(qs_err)?;
-            return Ok(result);
-        }
-
-        Err(crate::common::errors::invalid_value(format!(
-            "no native pricer for instrument type '{}'; \
-             call context.register_pricer(TradeType, pricer)",
-            instrument.get_type().name()?
-        )))
+        let result = slf.evaluate_native_trade(py, trade, requests, &market)?;
+        Py::new(py, EvaluationResults::from_qs(&result)?)
     }
 }
 

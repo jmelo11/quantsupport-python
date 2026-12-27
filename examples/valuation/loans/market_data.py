@@ -1,4 +1,8 @@
-"""Load the loan example's local market fixtures."""
+"""Load the EUR discount, projection and borrower credit inputs for the mortgage.
+
+The examples use the illustrative market of 24 February 2026.
+Paths are relative to this module so the data can be loaded from any directory.
+"""
 
 import json
 from dataclasses import dataclass
@@ -16,19 +20,18 @@ class LoanMarketInputs:
 
 
 def load_loan_market() -> LoanMarketInputs:
-    """Read illustrative EUR inputs; market construction stays in the notebook."""
-    repository = Path(__file__).resolve().parents[3]
-    directory = repository / "examples" / "data" / "loans"
+    """Read EUR rates and borrower CDS quotes with their calibration conventions."""
+    directory = Path(__file__).resolve().parents[2] / "data" / "loans"
     return LoanMarketInputs(
         quotes=qs.QuoteStore.from_dict(
-            json.loads(Path(directory / "loan_quotes.json").read_text(encoding="utf-8"))
+            json.loads((directory / "loan_quotes.json").read_text(encoding="utf-8"))
         ),
         curves=qs.CurveConfiguration.from_dict_list(
-            json.loads(Path(directory / "loan_curves.json").read_text(encoding="utf-8"))
+            json.loads((directory / "loan_curves.json").read_text(encoding="utf-8"))
         ),
         credit_curves=qs.CreditCurveConfiguration.from_dict_list(
             json.loads(
-                Path(directory / "loan_credit_curves.json").read_text(encoding="utf-8")
+                (directory / "loan_credit_curves.json").read_text(encoding="utf-8")
             )
         ),
         csa_policy=qs.SingleCurveCSADiscountPolicy(

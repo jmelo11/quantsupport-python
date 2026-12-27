@@ -65,7 +65,7 @@ class AccruedAmountTests(unittest.TestCase):
             standalone = context.evaluate(deposit(), [request])
             combined = context.evaluate(deposit(), [qs.Request.Cashflows(), request])
             for side, notional, scale in [
-                (qs.Side.PayShort, 250, -0.25),
+                (qs.Side.ShortPay, 250, -0.25),
                 (qs.Side.LongReceive, 0, 0),
             ]:
                 with self.subTest(side=side, notional=notional):
@@ -133,7 +133,7 @@ class AccruedAmountTests(unittest.TestCase):
         ]
         with market() as context:
             for rate in (0, -0.02, 0.06):
-                for side in (qs.Side.LongReceive, qs.Side.PayShort):
+                for side in (qs.Side.LongReceive, qs.Side.ShortPay):
                     instrument = qs.FixedRateDeposit(
                         "DEPOSIT",
                         "2025-12-01",

@@ -23,10 +23,10 @@ with a fresh kernel in its own folder, so loaders resolve their inputs locally.
 Use `--output-dir artifacts/notebooks` to save executed copies outside the
 canonical notebook folders. Add `--write` to persist real outputs in the source.
 
-Each study specifies its cashflow conventions and verifies a separate financial
-relationship: swap annuities, signed FX/PV conversion, bond spread/yield
-discounting, Black option parity/strip decomposition, or loan receipt accounting.
-Position PV, clean price, par rate and undiscounted payments are different units.
+Use `Request.Value` for the position's present value and `Request.Cashflows()`
+for scheduled payments in their original currencies. The swap examples
+also show how to request a par coupon. The bond examples distinguish clean
+prices per 100 of principal from the value of the full position.
 
-Next: [portfolio sensitivity](../sensitivity/README.md) or
-[scripted payoffs](../scripting/README.md).
+Explore [portfolio sensitivity](../sensitivity/README.md) to work with multiple
+trades or [scripted payoffs](../scripting/README.md) to define dated payments.

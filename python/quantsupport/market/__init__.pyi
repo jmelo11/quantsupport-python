@@ -513,6 +513,7 @@ class MarketIndex:
     NOWA: Final[MarketIndex]
     SWESTR: Final[MarketIndex]
     ICP: Final[MarketIndex]
+    IBR: Final[MarketIndex]
     VIX: Final[MarketIndex]
 
 @final
@@ -612,7 +613,7 @@ class QuoteStore:
             Each quote record identifies the quote with a native parseable
             ``identifier`` and supplies its available ``mid``, ``bid``, and
             ``ask`` levels; omitted levels are absent, not inferred. Identifiers
-            must follow the library's instrument-quote syntax, not arbitrary labels.
+            must follow native quote syntax and be unique ignoring ASCII case.
             ISO date strings use ``YYYY-MM-DD``; ``Date`` values are normalized
             by the Python input converter.
 
@@ -1953,9 +1954,13 @@ class Simulation:
             in years; ``big_t`` is time to caplet payment or the swap's last date
             in years. ``market_vol`` is the quoted Black or Normal volatility;
             ``market_price`` is the target option price implied by that quote,
-            and ``model_price`` is the model price on the same pricing basis.
-            ``calibrated_sigma`` is absolute short-rate volatility in rate units
-            per square-root year. ``forward_rate`` and ``effective_strike`` are
+            and ``model_price`` uses the independently fitted sigma for this expiry.
+            ``schedule_price`` uses the assembled volatility schedule.
+            ``schedule_residual`` equals ``schedule_price - market_price``.
+            All prices and residuals are per unit of notional.
+            ``calibrated_sigma`` is the equivalent constant volatility from
+            valuation to expiry, in rate units per square-root year. The
+            interval schedule matches variance at each expiry. ``forward_rate`` and ``effective_strike`` are
             decimal rates, with ATM or relative strikes already resolved.
             ``price_error`` equals ``model_price - market_price``, not an absolute
             or relative error. Returns ``None`` whenever no Hull-White quality
@@ -2031,6 +2036,9 @@ class ForwardMarketConfiguration:
         ``Project`` generates intervening observations from source forwards.
         ``Preserve`` retains source history without intervening observations;
         horizon spots still advance. Defaults to ``Project``.
+    volatility_day_counter : DayCounter or str, optional
+        Required for ``ForwardVariance`` to measure time to expiry and annualize
+        the remaining variance. Omit it for ``ConstantTenor``.
     """
     def __new__(
         cls,
@@ -2038,6 +2046,7 @@ class ForwardMarketConfiguration:
         curve_roll: str = "ImpliedForward",
         volatility_roll: str = "ConstantTenor",
         fixing_roll: str = "Project",
+        volatility_day_counter: DayCounter | str | None = None,
     ) -> Self: ...
     @staticmethod
     def from_dict(value: Mapping[str, Any]) -> ForwardMarketConfiguration:
@@ -2048,6 +2057,8 @@ class ForwardMarketConfiguration:
         value : mapping
             Native configuration fields, including target_date, evolution policies,
             optional per-index overrides, export grids, and dated-quote replacements.
+            A forward variance roll includes its basis, for example
+            ``{"volatility_roll": {"ForwardVariance": "Actual365"}}``.
 
         Returns
         -------

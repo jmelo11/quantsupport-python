@@ -119,11 +119,13 @@ so `quantsupport.Swap` and `quantsupport.instruments.Swap` are the same class.
 
 ### Portfolios
 
-Group trades in a `Portfolio` and evaluate it with `context.evaluate`. The
-result is a standard `EvaluationResults`:
+Use `context.evaluate` to value a `Portfolio` of trades. Here a second
+position pays fixed on half the notional of the receive-fixed swap above.
+The portfolio's net value is half the value of the original position.
 
 ```python
-book = qs.Portfolio("PORTFOLIO", [position, another_position])
+pay_half = qs.Trade(swap, reference, qs.Side.ShortPay, notional=5_000_000)
+book = qs.Portfolio("PORTFOLIO", [position, pay_half])
 with context:
     result = context.evaluate(
         book, ["Value", "Sensitivities", "Cashflows"],
@@ -157,9 +159,8 @@ The cashflow tables:
   coupons with different option payoffs, and coupons without contractual terms.
 - Date columns use pandas datetime types, with `NaT` for a missing date.
 - `result.cashflow_summary` totals each payment date into net coupon interest,
-  signed capital (redemptions and advances), other (unknown payment types), and
-  total. It reports payments only; it does not spread interest over accrual
-  periods.
+  signed capital (redemptions and advances), other payments (fixed fees of type
+  `ConstantAmount`), and total. Interest is reported on the payment date.
 
 To learn the portfolio workflow, start with
 [How a portfolio works](examples/sensitivity/portfolio.ipynb). It covers
@@ -179,11 +180,20 @@ indices, a check against individual positions, and optional CSV exports.
   discount curve with the context's discount policy.
 - For bonds, request `YieldToMaturity`, `ModifiedDuration`, `ZSpread`, or the
   selected model's `OAS` instead of `FairRate`.
-- **Loans**: `Value` is the present value of future expected receipts. It does
-  not include the initial advance. Value loans as `qs.Trade` positions, alone or
-  in a portfolio, with `context.evaluate(...)`. Set fair-rate and refinancing
-  options with `PricerConfiguration.loan(...)`, and the discount curve with
+- **Loans** use `Value` for the present value of future expected receipts,
+  excluding the initial advance. Inside `with context:`, call
+  `loan_trade.evaluate()` for a single position or `context.evaluate(book)`
+  for a portfolio. Set fair-rate and refinancing options with
+  `PricerConfiguration.loan(...)` and the discount curve with
   `context.fixed_income_policy`.
+- **Equity options** use `BlackClosedForm` by default. To average simulated
+  payoffs, set the `EquityEuropeanOption` pricer to `BlackMonteCarlo` and supply
+  a simulation for the same equity index with an observation on the expiry date.
+  The simulated prices stay fixed when computing sensitivities. The reported
+  risk covers payment discounting and currency conversion. Rebuild the paths
+  after perturbing the equity price or volatility to estimate delta or vega.
+- **FX options** support `BlackClosedForm`. An unsupported model selection
+  raises an error before requesting market data.
 - **Scripting**: `context.evaluate_script` returns the average value of each
   numeric script variable. It does not return sensitivity or cashflow tables.
   Configure rate models explicitly. With a finite number of paths, raw cashflow
@@ -192,9 +202,10 @@ indices, a check against individual positions, and optional CSV exports.
 - **XVA**: `run_xva` computes CVA and FVA for the supported products listed in
   the guide. ENE is signed. Exposure profiles are averages at each date, before
   margin; they are not PFE quantiles.
-- **XVA sensitivities**: when credit or funding come from curves, sensitivities
-  are reported against survival-probability and derived funding-spread
-  pillars. They are not sensitivities to the original CDS or funding quotes.
+- **XVA sensitivities** use individual survival probabilities and derived funding
+  spreads for curve-backed agreements. Pass `include_cs01=True` to `run_xva` to
+  obtain a separate `result.cs01` table of CVA changes per basis point of CDS
+  par spread, in reporting currency.
 - **Historical markets**: a selected snapshot is one complete market with its
   own valuation date. Supply fixings separately; they are not filtered by
   publication date.
@@ -203,6 +214,8 @@ indices, a check against individual positions, and optional CSV exports.
 
 - Many inputs accept an enum value or its name as a string. Shock, calendar,
   and schedule parameters accept only the documented enum values.
+- `qs.Shock` selects quote families. Use `qs.Shock.exact` for one complete
+  identifier. Quote identifiers must be unique ignoring ASCII case.
 - For an equity index, use `qs.MarketIndex.equity("SPX")` or
   `{"Equity": "SPX"}`, not `"EQ:SPX"`.
 - To load JSON, read the file with Python's `json` module and pass the data to
@@ -280,7 +293,9 @@ cargo test -p quantsupport-py python_dict_and_script_contracts -- --nocapture
 - On Windows, add the Python runtime DLL directories to `PATH` so tests can
   link and load.
 - Put new native product implementations under `src/instruments/` and their
-  dispatch under `src/pricing/`.
+  dispatch in `src/pricing/context/dispatch.rs`. Group contract definitions
+  by asset class in `src/instruments/products/` and re-export the Python
+  classes from `src/instruments/products.rs`.
 
 ### Build the documentation
 

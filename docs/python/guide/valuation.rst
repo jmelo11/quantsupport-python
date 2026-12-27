@@ -6,8 +6,9 @@ Each product has its own quotation conventions and supported measures.
 or price. Bond valuations also need a price or spread anchor.
 
 The examples below reuse ``reference`` and ``context`` from
-:doc:`first-valuation`. Enter the context again for each calculation; it
-rebuilds market objects as needed.
+:doc:`first-valuation`. Inside ``with context:``, call ``trade.evaluate()``
+for the position value or pass a list of measures to calculate. The active
+context supplies the market data and pricing policies.
 
 Build products explicitly
 -------------------------
@@ -25,6 +26,7 @@ A maker stores the parameters for a product and builds it with ``build()`` or
   maturity tenor with an explicit start date.
 
 .. code-block:: python
+   :name: guide-python-maker
 
    maker = qs.MakeSwap(
        identifier="spot-5y", start_tenor="0D", tenor="5Y",
@@ -33,12 +35,12 @@ A maker stores the parameters for a product and builds it with ``build()`` or
    with context:
        instrument = maker.build_using(context)
        trade = qs.Trade(instrument, context.evaluation_date)
-       result = context.evaluate(trade)
+       result = trade.evaluate()
 
 You can reuse the maker. The built instrument keeps its dates and contractual
-principal across valuations and scenarios. ``evaluate`` takes built trades; it
-does not build products or choose trade dates. To set a trade date relative to
-the context date, use ``MakeTrade(..., trade_tenor="0D").build_using(context)``.
+principal across valuations and scenarios. Set the execution date when you
+create the trade. For a date relative to the context date, use
+``MakeTrade(..., trade_tenor="0D").build_using(context)``.
 
 Tenor parameters by product:
 
@@ -119,7 +121,7 @@ includes accrued interest; the clean price does not.
        settlement_date=reference,
    )
    with context:
-       bond_result = context.evaluate(bond_trade, [
+       bond_result = bond_trade.evaluate([
            "Value", "YieldToMaturity", "ModifiedDuration",
            "ZSpread", "Sensitivities",
        ])
@@ -141,6 +143,22 @@ The context's fixed-income discount policy maps each currency to a curve. With
 ``prefer_instrument_index=True``, a straight product whose contract names a
 discount index uses that index instead. With ``False``, the currency mapping
 always applies. A payment currency without a mapping raises an error.
+
+FX forwards and cash settlement
+---------------------------------
+
+Quote the outright forward price in units of quote currency per unit of base
+currency. A long trade buys the base currency. If a deal was quoted in points,
+use the original dealing spot to resolve the contractual ``forward_price``.
+The current spot alone cannot recover the agreed outright.
+
+For a non-deliverable forward, pass both ``fixing_date`` and
+``settlement_currency``. Omit both for physical delivery. Before fixing,
+the pricer projects the exchange rate to the fixing date. For a past fixing,
+the default policy reads the historical rate from
+``FixingStore`` under ``MarketIndex.fx_pair(base, quote)``. The pricer
+discounts to the delivery date in the selected settlement currency and
+converts the present value to the reporting currency.
 
 Issuer-callable stepped bonds
 ---------------------------------
@@ -181,10 +199,9 @@ Anchors for this bond:
 - Without calls, use a Z-spread anchor.
 
 Yield to maturity and modified duration are not available for this product.
-The tree or Fourier grid and the model are numerical assumptions. Record their
-convergence and calibration checks with the valuation. The
-:doc:`callable-bond notebook <../studies/notebooks/callable-bond>` works
-through these choices.
+The :doc:`callable-bond notebook <../studies/notebooks/callable-bond>` defines
+the coupon steps, amortization and call windows. It uses a Hull–White tree
+to value the bond at a quoted OAS and display its market sensitivities.
 
 Loans: contractual principal and expected receipts
 ------------------------------------------------------
@@ -195,17 +212,16 @@ of prepayment and default.
 - Specify a ``LoanRepaymentStructure`` and one or more coupon templates.
 - Choose the discount curve with the context's discount policy. Loans have no
   ``discount_index`` field.
-- French amortization sets the principal schedule from the first amortization
-  rate. Later changes in floating coupons do not change that schedule.
+- French amortization uses the initial amortization rate to set the
+  contractual principal schedule. Valuation recalculates projected payments
+  at each reset using the remaining balance and accrual dates.
 
-Set the day count on each coupon. A floating coupon uses its ``day_counter``,
-or the index convention if you leave it out. A fixed coupon uses the day
-counter of its ``InterestRate``. The loan uses the same convention to amortize
-principal. ``Loan`` has no ``day_counter`` argument.
-
-French payments stay level until the first reset if ``amortization_rate``
-equals that reset's all-in rate, including spread and payoff bounds. Later
-resets can change payments without changing principal.
+Set the day count on each coupon. A floating coupon requires an interest
+rate index and uses its day count unless you supply ``day_counter``.
+A fixed coupon uses the day count of its ``InterestRate``. The loan uses
+the same convention to amortize principal. To recover an annual rate
+from an accumulation factor, use ``InterestRate.implied_rate(factor, start,
+end, day_counter, compounding, frequency)`` with the original conventions.
 
 .. code-block:: python
    :name: guide-python-loan
@@ -220,11 +236,9 @@ resets can change payments without changing principal.
        prepayment=qs.PrepaymentModelConfiguration.constant_annual_cpr(0.10),
    )
    original_terms = loan.to_dict()
+   loan_trade = qs.Trade(loan, reference)
    with context:
-       loan_result = context.evaluate(
-           qs.Trade(loan, reference),
-           ["Value", "Cashflows", "Sensitivities"],
-       )
+       loan_result = loan_trade.evaluate(["Value", "Cashflows", "Sensitivities"])
        print(loan_result.price)
    assert loan.to_dict() == original_terms
 
@@ -236,8 +250,12 @@ The loan cashflow report has its own layout. Scheduled receipts are leg 0,
 prepayment receipts leg 1, and recovery receipts leg 2. Do not read it like
 the generic swap cashflow table.
 
-Prepayment can be none, a constant annual CPR, or driven by the refinancing
-incentive. The refinancing model needs ``refinancing_benchmark_index`` in the
+You can specify a constant or dated annual conditional prepayment rate (CPR)
+or model the refinancing incentive. The prepayment probability for one full
+month is ``1 - (1 - cpr)**(1/12)``. For other intervals, replace ``1/12``
+with the coupon's contractual accrual fraction.
+
+The refinancing model needs ``refinancing_benchmark_index`` in the
 context's ``PricerConfiguration.loan(...)``. The benchmark is an index rate;
 it does not include the spreads or fees of a replacement loan.
 
@@ -266,8 +284,8 @@ segment and returns it in ``fair_rate``:
   still does not change.
 
 Choose ``True`` if the new coupon should also change the principal repayments.
-Set these options in the pricer configuration and value the loan with
-``context.evaluate(...)`` as usual:
+Set these options in the pricer configuration, then ask for the fair rate
+of the first coupon segment on the same loan trade.
 
 .. code-block:: python
 
@@ -276,28 +294,57 @@ Set these options in the pricer configuration and value the loan with
        refinancing_benchmark_index=qs.MarketIndex.SOFR,
    )]
    with context:
-       par = context.evaluate(qs.Trade(loan, reference), [qs.Request.FairRate(0)])
+       par = loan_trade.evaluate([qs.Request.FairRate(0)])
 
 Loan trades are valued with ``LoanPricer``, also inside portfolios and
 scenarios. Discounting follows ``context.fixed_income_policy``. Without a loan
 configuration, the defaults are no refinancing benchmark and a fixed principal
-schedule during fair-rate solves. The :doc:`loan notebook <../studies/notebooks/loans>`
-compares these settings.
+schedule during fair-rate solves. The
+:doc:`loan notebook <../studies/notebooks/loans>` shows how to configure
+repayment terms, discounting and prepayment for a mortgage.
 
 Options, calibration, and simulation
 ------------------------------------
 
-Each option type has its own pricer and market inputs:
+Each option type has its own pricer and market inputs.
 
-- caps, floors, caplets, and floorlets use Black pricing;
-- a European equity option needs its spot fixing and its forward and dividend
-  conventions;
-- a European swaption needs an explicit ``EuropeanSwaption`` and
+- Caps, floors, caplets, and floorlets default to ``BlackClosedForm`` with a
+  volatility surface, and can also use ``HullWhiteClosedForm``.
+- A European equity option needs its spot fixing and its forward and dividend
+  conventions.
+- A European swaption needs an explicit ``EuropeanSwaption`` and
   ``HullWhiteClosedForm`` pricer configuration.
 
-This swaption example reuses the simple curve market with a fixed absolute
-short-rate sigma. It illustrates the model; it is not calibrated to a
-volatility surface.
+Configure ``CapFloor`` and ``CapletFloorlet`` independently. For Hull–White,
+supply a model for the option's index with positive mean reversion ``alpha``
+in inverse years and a fixed, nonnegative short-rate volatility ``sigma``.
+Here ``0.01`` means 100 basis points per square root of a year. No volatility
+surface is needed. These two product families do not support calibration
+at valuation time or Monte Carlo pricing.
+
+.. code-block:: python
+   :name: guide-python-optionlets
+
+   context.pricer_configurations = [
+       qs.PricerConfiguration.from_dict({
+           "instrument_type": family,
+           "pricer": "HullWhiteClosedForm",
+           "models": [{"market_index": "SOFR", "model": {"HullWhite": {
+               "alpha": 0.1, "parameter_source": {"Fixed": {"sigma": 0.01}},
+           }}}],
+       })
+       for family in ("CapFloor", "CapletFloorlet")
+   ]
+   caplet = qs.MakeCapletFloorlet(
+       identifier="USD-CAPLET", start_accrual_date=reference + "1Y",
+       end_accrual_date=reference + "15M", strike=0.03, currency="USD",
+       market_index="SOFR", payoff_type="Caplet",
+   ).build()
+   caplet_trade = qs.Trade(caplet, reference, notional=1_000_000)
+   with context:
+       print(caplet_trade.evaluate().price)
+
+The following swaption uses the same fixed short-rate volatility.
 
 .. code-block:: python
    :name: guide-python-swaption
@@ -314,13 +361,12 @@ volatility surface.
        "PAYER-1Y5Y", reference + "1Y", reference + "6Y",
        0.03, 1_000_000, "USD", "SOFR", swaption_type="Payer",
    )
+   swaption_trade = qs.Trade(swaption, reference)
    with context:
-       option_result = context.evaluate(
-           qs.Trade(swaption, reference), ["Value", "Sensitivities"],
-       )
+       option_result = swaption_trade.evaluate(["Value", "Sensitivities"])
        print(option_result.price)
 
-To calibrate instead, replace the fixed parameter source with
+To calibrate the swaption model, replace the fixed parameter source with
 ``Calibrated``. Choose ``Surface`` or ``Cube`` and an explicit calibration
 basket, and give the context that surface's or cube's quotes and configuration.
 A cube basket selects one tenor per expiry. The quote side and strike-range
@@ -337,18 +383,38 @@ not a 14% strike. Do not apply the equity and FX helper's rule to rate options.
 The coordinates used to look up volatility can also differ from the payoff
 strike. Check both before comparing valuations.
 
-A built Hull–White simulation can report calibration diagnostics: identifier,
-expiry, times ``t`` and ``big_t``, market volatility, market and model prices,
-calibrated sigma, forward, strike, and the signed ``price_error`` (model minus
-market). Simulations with fixed parameters or other models may report none.
+For ``CapFloor`` and ``CapletFloorlet``, ``day_counter`` controls the payoff
+accrual fraction. It defaults to the rate index day count. The index's rate
+convention still annualizes the forward implied by the projection curve.
+For example, a SOFR caplet paying ACT/365 still uses an ACT/360 forward.
+
+A calibrated Hull–White simulation reports two fits in
+``calibration_diagnostics()``. The independently fitted sigma at each expiry
+gives ``model_price`` and ``price_error``. Repricing with the full volatility
+schedule gives ``schedule_price`` and ``schedule_residual``. Each error is
+the corresponding price minus ``market_price``, per unit of notional.
+The model uses one instrument per expiry. Each interval begins at the
+preceding expiry and supplies the incremental variance needed at its end.
+Calibration rejects nonpositive variance increments and absolute schedule
+residuals above 1e-8 per unit of notional. Review both errors before using
+the schedule. The closed-form Hull–White bond option formulas require
+simple interest for the underlying rate index.
 
 Simulated paths are stored as plain numbers. They do not keep the calibration
 inputs and carry no sensitivities to spot or volatility. This differs from
 the ``LgmMarketModel`` calculations used by scripting and XVA. The
-standalone Hull–White path generator uses Euler steps and requires a positive
-alpha. To check discretization error, refine the time grid. To check sampling
-error, compare different path counts and seeds. The LGM model also supports a
-zero lambda.
+standalone Hull–White path generator uses exact conditional Gaussian
+transitions. Fixed volatility supports zero mean reversion. Calibration
+requires positive mean reversion. The transition variance integrates
+squared volatility with exponential decay over all intervals within the step.
+A volatility change at the end of a step affects the next step.
+
+The deterministic shift adds the covariance of the Gaussian factor and its
+time integral to the initial forward rate. The generator approximates the
+forward with a one-day curve difference. To check sampling error, compare
+different path counts and seeds. When discounting by numerically integrating
+short rates, refine the grid to check the integration error. The LGM model
+also supports a zero lambda.
 
 Coupon interest between two dates
 ----------------------------------
@@ -414,12 +480,11 @@ only where the API documents a string form.
 An equity forward needs a spot fixing on the evaluation date and a forward
 curve. Without a dividend curve, dividends are zero.
 
-FX rates are quoted as units of the quote currency per one unit of the base
-currency. A market-implied forward and a contracted forward rate are different
-values. The FX-forward pricer uses ``spot * df_quote / df_base``. The FX-option
-pricer uses its own base and quote carry convention. Do not assume the two
-formulas match when checking parity. Before you build a hedge, check the
-pricer, the discount policy, and the currency of the result.
+FX forwards and European FX options use ``spot * df_base / df_quote`` for
+the market-implied forward, in quote currency per unit of base currency.
+For EUR/USD, multiply the USD price of one euro by the EUR discount factor
+and divide by the USD discount factor for the same date. Use the curves
+selected by the trade's discount policy.
 
 A CDS also needs a survival (credit) curve and a recovery rate.
 ``CreditCurveConfiguration`` bootstraps a credit curve from credit quotes; pass
@@ -464,7 +529,8 @@ numeric variable. It does not return sensitivity or cashflow tables.
   simulation configuration overrides them, and models defined in the script
   override both.
 - A script in a currency other than the base currency needs an explicit
-  discount index.
+  discount index. The discount curve's day count determines model times
+  for all rate factors in the script.
 - Scripts support rate models only. Correlated FX and equity factors are not
   available.
 

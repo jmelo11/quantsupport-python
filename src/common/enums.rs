@@ -12,18 +12,17 @@
 // Variant names intentionally mirror the library / ISO conventions.
 #![allow(clippy::upper_case_acronyms, clippy::enum_variant_names)]
 
-use pyo3::prelude::*;
+use pyo3::{pyclass, pymethods, Bound, PyAny, PyResult};
 use quantsupport::prelude::{
     BusinessDayConvention as QsBusinessDayConvention, CapFloorType as QsCapFloorType,
     CapletFloorletType as QsCapletFloorletType, Compounding as QsCompounding,
     Currency as QsCurrency, DateGenerationRule as QsDateGenerationRule, DayCounter as QsDayCounter,
-    EuroOptionType as QsEuroOptionType, Frequency as QsFrequency, FxPair,
+    EuroOptionType as QsEuroOptionType, FXPair, Frequency as QsFrequency,
     Interpolator as QsInterpolator, Level as QsLevel, MarketIndex as QsMarketIndex,
     PaymentStructure as QsPaymentStructure, Request as QsRequest, ScenarioType as QsScenarioType,
     Side as QsSide, SmileType as QsSmileType, TimeUnit as QsTimeUnit,
     VolatilityType as QsVolatilityType,
 };
-
 use quantsupport::time::calendars::{
     australia::Market as QsAustraliaMarket, brazil::Market as QsBrazilMarket,
     canada::Market as QsCanadaMarket, china::Market as QsChinaMarket,
@@ -168,27 +167,23 @@ mirror_enum!(
     Side,
     QsSide,
     "Side",
-    [LongReceive, PayShort]
+    [LongReceive, ShortPay]
 );
 
 #[pymethods]
 impl Side {
-    /// Parses a side; accepts `"LongReceive"`/`"Long"`/`"Receive"` and
-    /// `"PayShort"`/`"Pay"`/`"Short"`.
+    /// Parses LongReceive or ShortPay, ignoring case. Long and Receive select
+    /// LongReceive. Short and Pay select ShortPay.
     #[staticmethod]
     pub fn parse(s: &str) -> PyResult<Self> {
-        if ["longreceive", "long", "receive"].contains(&s.to_ascii_lowercase().as_str()) {
-            Ok(Self::LongReceive)
-        } else if ["payshort", "pay", "short"].contains(&s.to_ascii_lowercase().as_str()) {
-            Ok(Self::PayShort)
-        } else {
-            Err(crate::common::errors::invalid_value(format!(
-                "invalid Side '{s}' (expected 'LongReceive' or 'PayShort')"
-            )))
+        match s.to_ascii_lowercase().as_str() {
+            "long" | "receive" => Ok(Self::LongReceive),
+            "short" | "pay" => Ok(Self::ShortPay),
+            _ => Self::from_name(s),
         }
     }
 
-    /// Cashflow sign: +1 for `LongReceive`, -1 for `PayShort`.
+    /// Cashflow multiplier of +1 for `LongReceive` and −1 for `ShortPay`.
     fn sign(&self) -> f64 {
         QsSide::from(*self).sign()
     }
@@ -721,6 +716,7 @@ market_index_constants!(
     NOWA,
     SWESTR,
     ICP,
+    IBR,
     VIX,
 );
 
@@ -738,9 +734,9 @@ impl MarketIndex {
     #[staticmethod]
     fn fx_pair(base: &Bound<'_, PyAny>, quote: &Bound<'_, PyAny>) -> PyResult<Self> {
         let pair =
-            FxPair::new(extract_currency(base)?, extract_currency(quote)?).map_err(qs_err)?;
+            FXPair::new(extract_currency(base)?, extract_currency(quote)?).map_err(qs_err)?;
         Ok(Self {
-            inner: QsMarketIndex::FxPair(pair),
+            inner: QsMarketIndex::FXPair(pair),
         })
     }
 
@@ -994,11 +990,11 @@ mirror_enum!(
     [
         Settlement,
         LiborImpact,
-        Nyse,
+        NYSE,
         GovernmentBond,
-        Nerc,
+        NERC,
         FederalReserve,
-        Sofr
+        SOFR
     ]
 );
 mirror_enum!(

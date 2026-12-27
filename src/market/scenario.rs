@@ -18,9 +18,8 @@ use crate::pricing::context::PricingContext;
 /// Parameters
 /// ----------
 /// target : str
-///     Exact pillar identifier or underscore-separated selector. For example,
-///     EURIBOR12m selects its deposit and swap quotes; OTHER:FUNDINGSPREAD selects
-///     every zero-rate quote of that funding-spread curve.
+///     Underscore-separated tokens, matched in any order and ignoring ASCII
+///     case and repetitions. Use Shock.exact for a single quote identifier.
 /// value : float
 ///     Additive decimal change for Absolute shocks (0.01 is 100 basis points),
 ///     or fractional change for Relative shocks (0.10 increases inputs by 10%).
@@ -34,19 +33,40 @@ pub struct Shock {
     inner: QsShock,
 }
 
+impl Shock {
+    fn validated(inner: QsShock) -> PyResult<Self> {
+        if inner.target().is_empty() || !inner.value().is_finite() {
+            return Err(PyValueError::new_err(
+                "Market shocks require a nonempty target and a finite value",
+            ));
+        }
+        Ok(Self { inner })
+    }
+}
+
 #[pymethods]
 impl Shock {
     #[new]
     #[pyo3(signature = (target, value, shock_type))]
     fn new(target: String, value: f64, shock_type: ScenarioType) -> PyResult<Self> {
-        if target.is_empty() || !value.is_finite() {
-            return Err(PyValueError::new_err(
-                "Market shocks require a nonempty target and a finite value",
-            ));
-        }
-        Ok(Self {
-            inner: QsShock::new(target, value, shock_type.into()),
-        })
+        Self::validated(QsShock::new(target, value, shock_type.into()))
+    }
+
+    /// Select only this complete quote identifier, ignoring ASCII case.
+    #[staticmethod]
+    fn exact(identifier: String, value: f64, shock_type: ScenarioType) -> PyResult<Self> {
+        Self::validated(QsShock::exact(identifier, value, shock_type.into()))
+    }
+
+    /// Whether this shock requires a complete identifier match.
+    #[getter]
+    fn is_exact(&self) -> bool {
+        self.inner.is_exact()
+    }
+
+    /// Check whether this shock selects a given quote identifier.
+    fn matches(&self, identifier: &str) -> bool {
+        self.inner.matches(identifier)
     }
 
     /// Exact pillar identifier or underscore-separated selector.
@@ -68,8 +88,13 @@ impl Shock {
     }
 
     fn __repr__(&self) -> String {
+        let constructor = if self.is_exact() {
+            "Shock.exact(identifier"
+        } else {
+            "Shock(target"
+        };
         format!(
-            "Shock(target={:?}, value={}, shock_type=ScenarioType.{:?})",
+            "{constructor}={:?}, value={}, shock_type=ScenarioType.{:?})",
             self.inner.target(),
             self.inner.value(),
             self.inner.shock_type()
