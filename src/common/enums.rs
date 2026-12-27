@@ -35,13 +35,9 @@ use crate::common::conversion::{extract_currency, extract_date, qs_err};
 
 /// Defines a Python enum mirroring a fieldless library enum, with
 /// bidirectional (compile-time exhaustive) conversions and a `parse`
-/// constructor. Use `PythonName => CoreName` when the pinned core uses a
-/// different spelling for a variant.
+/// constructor.
 macro_rules! mirror_enum {
     ($(#[$meta:meta])* $name:ident, $qs:ty, $pyname:literal, [$($variant:ident),+ $(,)?]) => {
-        mirror_enum!($(#[$meta])* $name, $qs, $pyname, [$($variant => $variant),+]);
-    };
-    ($(#[$meta:meta])* $name:ident, $qs:ty, $pyname:literal, [$($variant:ident => $core:ident),+ $(,)?]) => {
         $(#[$meta])*
         #[pyclass(module = "quantsupport", name = $pyname, eq, frozen, hash, from_py_object)]
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -52,7 +48,7 @@ macro_rules! mirror_enum {
         impl From<$name> for $qs {
             fn from(v: $name) -> Self {
                 match v {
-                    $($name::$variant => <$qs>::$core),+
+                    $($name::$variant => <$qs>::$variant),+
                 }
             }
         }
@@ -60,7 +56,7 @@ macro_rules! mirror_enum {
         impl From<$qs> for $name {
             fn from(v: $qs) -> Self {
                 match v {
-                    $(<$qs>::$core => Self::$variant),+
+                    $(<$qs>::$variant => Self::$variant),+
                 }
             }
         }
@@ -171,7 +167,7 @@ mirror_enum!(
     Side,
     QsSide,
     "Side",
-    [LongReceive => LongReceive, ShortPay => PayShort]
+    [LongReceive, ShortPay]
 );
 
 #[pymethods]

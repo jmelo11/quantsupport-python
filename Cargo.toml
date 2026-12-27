@@ -23,7 +23,7 @@ crate-type = ["cdylib", "rlib"]
 doctest = false
 
 [dependencies]
-quantsupport = { git = "https://github.com/jmelo11/quantsupport", rev = "b326449d321fac7c062a4109fdd3fd5c7d5fe67b" }
+quantsupport = { git = "https://github.com/jmelo11/quantsupport", rev = "fbb077ab41b4543372c6f68d23845db2451a79b8" }
 pyo3 = { version = "0.29", features = ["multiple-pymethods"] }
 pythonize = "0.29"
 serde = { version = "1.0", features = ["derive"] }
