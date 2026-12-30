@@ -15,8 +15,9 @@ use serde::Serialize;
 use crate::{
     common::{
         conversion::{
-            extract_compounding, extract_currency, extract_date, extract_day_counter,
-            extract_frequency, extract_market_index, extract_period, qs_err,
+            dataframe_from_dict, datetime_column, extract_compounding, extract_currency,
+            extract_date, extract_day_counter, extract_frequency, extract_market_index,
+            extract_period, qs_err,
         },
         errors::{guard_extension, invalid_type, invalid_value},
     },
@@ -34,7 +35,10 @@ use crate::{
 #[pymodule(name = "_interop")]
 pub fn native_inputs(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(trade_inputs, module)?)?;
-    module.add_function(wrap_pyfunction!(signed_trade, module)?)?;
+    module.add_function(wrap_pyfunction!(signed_loan, module)?)?;
+    module.add_function(wrap_pyfunction!(signed_deposit, module)?)?;
+    module.add_function(wrap_pyfunction!(datetime_column, module)?)?;
+    module.add_function(wrap_pyfunction!(dataframe_from_dict, module)?)?;
     module.add_function(wrap_pyfunction!(maker_inputs, module)?)?;
     module.add_function(wrap_pyfunction!(guard_extension, module)?)?;
     // Use the ordinary constructor conversions, including enum aliases, dates
@@ -105,34 +109,35 @@ fn trade_inputs<'py>(py: Python<'py>, trade: &Trade) -> PyResult<Bound<'py, PyAn
     ))
 }
 
-/// Wrap a resolved position without rebuilding its schedule or repricing it.
+/// Keep both the issued cash flows and the conventions used to generate them.
 #[pyfunction]
-#[pyo3(signature = (position, schedule=None))]
-fn signed_trade(
+fn signed_loan(
     py: Python<'_>,
     position: &Bound<'_, PyAny>,
-    schedule: Option<&Bound<'_, PyAny>>,
+    schedule: &Bound<'_, PyAny>,
 ) -> PyResult<Trade> {
-    if let Some(schedule) = schedule {
-        let trade: LoanTrade<f64> = pythonize::depythonize(position).map_err(qs_err)?;
-        let schedule = pythonize::depythonize(schedule).map_err(qs_err)?;
-        let loan = Loan::from_issued(trade.instrument(), schedule)?;
-        Ok(Trade::signed(
-            Py::<Loan>::new(py, loan)?.into_any(),
-            trade.trade_date(),
-            trade.side(),
-            Some(trade.instrument().notional()),
-        ))
-    } else {
-        let trade: FixedRateDepositTrade<f64> = pythonize::depythonize(position).map_err(qs_err)?;
-        let deposit = FixedRateDeposit::from_issued(&trade)?;
-        Ok(Trade::signed(
-            Py::<FixedRateDeposit>::new(py, deposit)?.into_any(),
-            trade.trade_date(),
-            trade.side(),
-            Some(trade.notional()),
-        ))
-    }
+    let trade: LoanTrade<f64> = pythonize::depythonize(position).map_err(qs_err)?;
+    let schedule = pythonize::depythonize(schedule).map_err(qs_err)?;
+    let loan = Loan::from_issued(trade.instrument(), schedule)?;
+    Ok(Trade::signed(
+        Py::<Loan>::new(py, loan)?.into_any(),
+        trade.trade_date(),
+        trade.side(),
+        Some(trade.instrument().notional()),
+    ))
+}
+
+/// Retain the issue rate and signed principal of a resolved deposit.
+#[pyfunction]
+fn signed_deposit(py: Python<'_>, position: &Bound<'_, PyAny>) -> PyResult<Trade> {
+    let trade: FixedRateDepositTrade<f64> = pythonize::depythonize(position).map_err(qs_err)?;
+    let deposit = FixedRateDeposit::from_issued(&trade)?;
+    Ok(Trade::signed(
+        Py::<FixedRateDeposit>::new(py, deposit)?.into_any(),
+        trade.trade_date(),
+        trade.side(),
+        Some(trade.notional()),
+    ))
 }
 
 /// Remove a recognized maker field, leaving unknown arguments for validation.

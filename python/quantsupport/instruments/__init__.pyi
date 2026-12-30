@@ -4707,11 +4707,11 @@ class MakeFixedRateDeposit(MakeInstrument[FixedRateDeposit]):
     def __new__(
         cls,
         *,
-        identifier: str,
+        identifier: str = ...,
         start_date: _DateLike | None = ...,
         maturity_date: _DateLike | None = ...,
-        notional: float,
-        rate: float,
+        notional: float = ...,
+        rate: float = ...,
         currency: _CurrencyLike,
         discount_index: _IndexLike | None = ...,
         day_counter: DayCounter | str | None = ...,
@@ -4720,7 +4720,10 @@ class MakeFixedRateDeposit(MakeInstrument[FixedRateDeposit]):
         start_tenor: _PeriodLike | None = ...,
         tenor: _PeriodLike | None = ...,
     ) -> Self:
-        """Stores copied construction parameters.
+        """Store terms for direct construction or a future issue.
+
+        The identifier, principal and rate can be supplied at issue.
+        Provide complete product terms for a direct build.
 
         Parameters
         ----------
@@ -4769,16 +4772,17 @@ class MakeLoan(MakeInstrument[Loan]):
     def __new__(
         cls,
         *,
-        identifier: str,
+        identifier: str = ...,
         start_date: _DateLike | None = ...,
         maturity_date: _DateLike | None = ...,
-        notional: float,
+        notional: float = ...,
         coupons: Sequence[
             FixedRateCoupon
             | FloatingRateCoupon
             | OptionEmbeddedCoupon
             | Mapping[str, Any]
-        ],
+        ] = ...,
+        day_counter: DayCounter | str | None = ...,
         currency: _CurrencyLike,
         repayment: LoanRepaymentStructure | str | Mapping[str, Any] | None = ...,
         payment_frequency: Frequency | str | None = ...,
@@ -4801,7 +4805,10 @@ class MakeLoan(MakeInstrument[Loan]):
         first_coupon_tenor: _PeriodLike | None = ...,
         next_to_last_coupon_tenor: _PeriodLike | None = ...,
     ) -> Self:
-        """Stores copied construction parameters.
+        """Store terms for direct construction or a future issue.
+
+        The identifier, principal and coupons can be supplied at issue.
+        Provide complete product terms for a direct build.
 
         Parameters
         ----------
@@ -4819,6 +4826,9 @@ class MakeLoan(MakeInstrument[Loan]):
             maturity; builders supply balances and dates. Each coupon owns its
             accrual day counter; floating coupons default to the index convention.
             Amortization uses the same accrual conventions as coupon interest.
+        day_counter : DayCounter | str | None
+            Accrual basis for a template whose rate will be quoted at issue.
+            Supply explicit coupons instead when building a priced loan directly.
         currency : _CurrencyLike
             Payment currency enum or alphabetic code; pricing policy selects
             the discount curve.

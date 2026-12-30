@@ -197,6 +197,7 @@ fn pandas_module(py: Python<'_>) -> PyResult<Bound<'_, pyo3::types::PyModule>> {
 
 /// Converts ISO dates to a pandas datetime column, retaining missing dates as NaT.
 /// Empty and entirely missing columns also retain a datetime dtype.
+#[pyo3::pyfunction]
 pub fn datetime_column<'py>(
     py: Python<'py>,
     values: Bound<'py, PyAny>,
@@ -211,12 +212,20 @@ pub fn dataframe<'py>(
     py: Python<'py>,
     columns: &[(&str, Bound<'py, PyAny>)],
 ) -> PyResult<Bound<'py, PyAny>> {
-    let pandas = pandas_module(py)?;
     let data = PyDict::new(py);
     for (name, col) in columns {
         data.set_item(*name, col)?;
     }
-    pandas.getattr("DataFrame")?.call1((data,))
+    dataframe_from_dict(py, &data)
+}
+
+/// Create a table from the named report columns supplied by a Python extension.
+#[pyo3::pyfunction]
+pub fn dataframe_from_dict<'py>(
+    py: Python<'py>,
+    data: &Bound<'py, PyDict>,
+) -> PyResult<Bound<'py, PyAny>> {
+    pandas_module(py)?.getattr("DataFrame")?.call1((data,))
 }
 
 /// Parses a plain string into a serde-deserializable enum (e.g. `"USD"` → `Currency::USD`).

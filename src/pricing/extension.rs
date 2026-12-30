@@ -556,7 +556,7 @@ impl PricerRegistry {
     }
 
     /// Number of exact type registrations.
-    pub const fn len(&self) -> usize {
+    const fn len(&self) -> usize {
         self.registrations.len()
     }
 }
