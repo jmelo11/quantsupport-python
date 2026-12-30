@@ -1,16 +1,19 @@
 //! Portable numerical inputs for separately compiled extensions.
 //!
-//! PyO3 classes and recording tapes belong to this extension alone. Exchange
-//! ordinary Python values through serde at registration, then let each engine
-//! run on owned native data. A returned position is constructed here so it can
-//! be valued directly by the original Python pricing context.
+//! Resolved trades and product makers use versioned native byte buffers.
+//! Each extension owns its Rust objects, allocator and recording tape.
+//! Only the pricing package constructs the Python instruments.
 
-use pyo3::{prelude::*, types::PyDict};
+use pyo3::{
+    prelude::*,
+    types::{PyBytes, PyDict, PyTuple},
+};
 use quantsupport::prelude::{
     Compounding, DayCounter, FixedRateBondTrade, FixedRateDepositTrade, Frequency, LoanTrade,
     MakeFixedRateDeposit, MakeLoan, RateDefinition, SwapTrade, Trade as _,
 };
-use serde::Serialize;
+use quantsupport::utils::errors::QSError;
+use serde::{de::DeserializeOwned, Serialize};
 
 use crate::{
     common::{
@@ -34,12 +37,12 @@ use crate::{
 /// Inputs are versioned together with the Python package and Rust dependency.
 #[pymodule(name = "_interop")]
 pub fn native_inputs(module: &Bound<'_, PyModule>) -> PyResult<()> {
-    module.add_function(wrap_pyfunction!(trade_inputs, module)?)?;
-    module.add_function(wrap_pyfunction!(signed_loan, module)?)?;
-    module.add_function(wrap_pyfunction!(signed_deposit, module)?)?;
+    module.add_function(wrap_pyfunction!(trade_batch_v1, module)?)?;
+    module.add_function(wrap_pyfunction!(signed_loan_v1, module)?)?;
+    module.add_function(wrap_pyfunction!(signed_deposit_v1, module)?)?;
     module.add_function(wrap_pyfunction!(datetime_column, module)?)?;
     module.add_function(wrap_pyfunction!(dataframe_from_dict, module)?)?;
-    module.add_function(wrap_pyfunction!(maker_inputs, module)?)?;
+    module.add_function(wrap_pyfunction!(maker_inputs_v1, module)?)?;
     module.add_function(wrap_pyfunction!(guard_extension, module)?)?;
     // Use the ordinary constructor conversions, including enum aliases, dates
     // and tagged user-defined market indices.
@@ -60,65 +63,87 @@ pub fn native_inputs(module: &Bound<'_, PyModule>) -> PyResult<()> {
     Ok(())
 }
 
-fn tagged_input<'py>(
-    py: Python<'py>,
-    kind: &str,
-    value: &impl Serialize,
-) -> PyResult<Bound<'py, PyAny>> {
-    let inputs = PyDict::new(py);
-    inputs.set_item(kind, pythonize::pythonize(py, value).map_err(qs_err)?)?;
-    Ok(inputs.into_any())
+/// Append one resolved instrument to the current batch. Version 1 is a
+/// sequence of Postcard (product name, native f64 trade) pairs. The product
+/// name determines the concrete type. Keep the two bindings on the same
+/// QuantSupport revision and change the protocol version for layout changes.
+fn append_position(buffer: Vec<u8>, kind: &str, position: &impl Serialize) -> PyResult<Vec<u8>> {
+    postcard::to_extend(&(kind, position), buffer)
+        .map_err(|error| qs_err(QSError::SerializationErr(error.to_string())))
 }
 
-/// Export the signed position, preserving the resolved leg and overrides.
+/// Export the original signed positions in order, preserving duplicates,
+/// resolved schedules, observations and trade-level principal overrides.
+/// Only the immutable batch bytes cross the extension boundary.
 #[pyfunction]
-fn trade_inputs<'py>(py: Python<'py>, trade: &Trade) -> PyResult<Bound<'py, PyAny>> {
-    let product = trade.instrument_bound(py);
-    if product.is_instance_of::<Loan>() {
-        let loan = product.extract::<PyRef<'_, Loan>>()?;
-        return tagged_input(py, "Loan", &loan.build_numeric_trade(trade)?);
+fn trade_batch_v1<'py>(
+    py: Python<'py>,
+    trades: &Bound<'py, PyTuple>,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let mut buffer = Vec::new();
+    for item in trades.iter() {
+        let trade = item.extract::<PyRef<'_, Trade>>()?;
+        let product = trade.instrument_bound(py);
+        buffer = if product.is_instance_of::<Loan>() {
+            let loan = product.extract::<PyRef<'_, Loan>>()?;
+            append_position(buffer, "Loan", &loan.build_numeric_trade(&trade)?)?
+        } else if product.is_instance_of::<Swap>() {
+            let swap = product.extract::<PyRef<'_, Swap>>()?;
+            append_position(
+                buffer,
+                "Swap",
+                &SwapTrade::<f64>::from(swap.build_trade_dual(&trade)?),
+            )?
+        } else if product.is_instance_of::<FixedRateDeposit>() {
+            let deposit = product.extract::<PyRef<'_, FixedRateDeposit>>()?;
+            append_position(
+                buffer,
+                "FixedRateDeposit",
+                &FixedRateDepositTrade::<f64>::from(deposit.build_trade_dual(&trade)?),
+            )?
+        } else if product.is_instance_of::<FixedRateBond>() {
+            let bond = product.extract::<PyRef<'_, FixedRateBond>>()?;
+            append_position(
+                buffer,
+                "FixedRateBond",
+                &FixedRateBondTrade::<f64>::from(bond.build_trade_dual(&trade)?),
+            )?
+        } else {
+            return Err(invalid_type(
+                product,
+                "Loan, FixedRateDeposit, FixedRateBond or Swap",
+                Some("trade.instrument"),
+            ));
+        };
     }
-    if product.is_instance_of::<Swap>() {
-        let swap = product.extract::<PyRef<'_, Swap>>()?;
-        return tagged_input(
-            py,
-            "Swap",
-            &SwapTrade::<f64>::from(swap.build_trade_dual(trade)?),
-        );
+    Ok(PyBytes::new(py, &buffer))
+}
+
+/// Encode terms once, including private schedule conventions that travel
+/// back unchanged when another extension returns an issued loan.
+fn encode_terms<'py>(py: Python<'py>, value: &impl Serialize) -> PyResult<Bound<'py, PyBytes>> {
+    let buffer = postcard::to_stdvec(value)
+        .map_err(|error| qs_err(QSError::SerializationErr(error.to_string())))?;
+    Ok(PyBytes::new(py, &buffer))
+}
+
+/// A signed contract or its conventions must occupy the entire input.
+fn decode_terms<T: DeserializeOwned>(input: &[u8]) -> PyResult<T> {
+    let (value, remaining) = postcard::take_from_bytes(input)
+        .map_err(|error| qs_err(QSError::DeserializationErr(error.to_string())))?;
+    if !remaining.is_empty() {
+        return Err(qs_err(QSError::DeserializationErr(
+            "Trailing bytes in native instrument terms".into(),
+        )));
     }
-    if product.is_instance_of::<FixedRateDeposit>() {
-        let deposit = product.extract::<PyRef<'_, FixedRateDeposit>>()?;
-        return tagged_input(
-            py,
-            "FixedRateDeposit",
-            &FixedRateDepositTrade::<f64>::from(deposit.build_trade_dual(trade)?),
-        );
-    }
-    if product.is_instance_of::<FixedRateBond>() {
-        let bond = product.extract::<PyRef<'_, FixedRateBond>>()?;
-        return tagged_input(
-            py,
-            "FixedRateBond",
-            &FixedRateBondTrade::<f64>::from(bond.build_trade_dual(trade)?),
-        );
-    }
-    Err(invalid_type(
-        product,
-        "Loan, FixedRateDeposit, FixedRateBond or Swap",
-        Some("trade.instrument"),
-    ))
+    Ok(value)
 }
 
 /// Keep both the issued cash flows and the conventions used to generate them.
 #[pyfunction]
-fn signed_loan(
-    py: Python<'_>,
-    position: &Bound<'_, PyAny>,
-    schedule: &Bound<'_, PyAny>,
-) -> PyResult<Trade> {
-    let trade: LoanTrade<f64> = pythonize::depythonize(position).map_err(qs_err)?;
-    let schedule = pythonize::depythonize(schedule).map_err(qs_err)?;
-    let loan = Loan::from_issued(trade.instrument(), schedule)?;
+fn signed_loan_v1(py: Python<'_>, position: &[u8], schedule: &[u8]) -> PyResult<Trade> {
+    let trade: LoanTrade<f64> = decode_terms(position)?;
+    let loan = Loan::from_issued(trade.instrument(), decode_terms(schedule)?)?;
     Ok(Trade::signed(
         Py::<Loan>::new(py, loan)?.into_any(),
         trade.trade_date(),
@@ -129,8 +154,8 @@ fn signed_loan(
 
 /// Retain the issue rate and signed principal of a resolved deposit.
 #[pyfunction]
-fn signed_deposit(py: Python<'_>, position: &Bound<'_, PyAny>) -> PyResult<Trade> {
-    let trade: FixedRateDepositTrade<f64> = pythonize::depythonize(position).map_err(qs_err)?;
+fn signed_deposit_v1(py: Python<'_>, position: &[u8]) -> PyResult<Trade> {
+    let trade: FixedRateDepositTrade<f64> = decode_terms(position)?;
     let deposit = FixedRateDeposit::from_issued(&trade)?;
     Ok(Trade::signed(
         Py::<FixedRateDeposit>::new(py, deposit)?.into_any(),
@@ -155,7 +180,7 @@ fn take_parameter<'py>(
 /// Translate a product maker into native construction terms, retaining relative
 /// dates until the consumer selects a settlement date and quote.
 #[pyfunction]
-fn maker_inputs<'py>(py: Python<'py>, terms: &MakeInstrument) -> PyResult<Bound<'py, PyAny>> {
+fn maker_inputs_v1<'py>(py: Python<'py>, terms: &MakeInstrument) -> PyResult<Bound<'py, PyBytes>> {
     let fields = terms.to_dict(py)?;
     let get = |key: &str| take_parameter(&fields, key);
     let kind = terms.kind();
@@ -248,7 +273,9 @@ fn maker_inputs<'py>(py: Python<'py>, terms: &MakeInstrument) -> PyResult<Bound<
             loan = loan.with_initial_amortization_rate(value.extract()?);
         }
         let schedule = LoanSchedule::from_fields(get)?;
-        tagged_input(py, "Loan", &(schedule.clone().apply(loan), schedule))?
+        let conventions = postcard::to_stdvec(&schedule)
+            .map_err(|error| qs_err(QSError::SerializationErr(error.to_string())))?;
+        encode_terms(py, &("Loan", schedule.apply(loan), conventions))?
     } else {
         let rate = get("rate")?;
         let compounding = get("compounding")?
@@ -275,7 +302,7 @@ fn maker_inputs<'py>(py: Python<'py>, terms: &MakeInstrument) -> PyResult<Bound<
         if let Some(rate) = rate {
             deposit = deposit.with_rate(rate.extract()?);
         }
-        tagged_input(py, "FixedRateDeposit", &deposit)?
+        encode_terms(py, &("FixedRateDeposit", deposit))?
     };
     if let Some((key, _)) = fields.iter().next() {
         return Err(invalid_value(format!("Unknown Make{kind} parameter {key}")));

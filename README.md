@@ -278,10 +278,13 @@ and market data. A portfolio exposes a read-only tuple of its original
 including published fixings, quote level, fixing policy and scenario shocks.
 Each engine builds its own computational caches from those inputs.
 
-Native extensions must use compatible package revisions. The private
-`_interop` module converts supported positions and contract makers to
-ordinary Python data using the Rust types' serialization. No Rust pointers
-or automatic differentiation tapes cross the extension boundary.
+Native extensions must use compatible package revisions. Starting with
+0.1.28, the private `_interop` interface exchanges resolved instruments
+and makers through versioned Postcard byte buffers. Each batch preserves
+position order, duplicate holdings, notional overrides, contractual
+cash flows and rate observations. Each extension owns its data and its
+automatic differentiation tape. The bytes are for immediate use by the
+matching native extension. Use the public instrument APIs for persistence.
 
 ### Run the tests and example notebooks
 

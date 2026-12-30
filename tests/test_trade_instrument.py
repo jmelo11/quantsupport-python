@@ -9,8 +9,35 @@ import pandas as pd
 import quantsupport as qs
 from market_fixtures import zero_rate_quotes
 
+# Cargo's embedded interpreter loads the extension directly. A wheel exposes
+# the identical extension as a submodule of the public Python package.
+_interop = getattr(qs, "quantsupport", qs)._interop
+
 
 class TradeInstrumentTests(unittest.TestCase):
+    def test_native_export_preserves_order_and_signed_amounts(self):
+        """A batch contains one resolved position for each occurrence."""
+        deposit = qs.FixedRateDeposit(
+            "DEPOSIT", "2026-02-24", "2027-02-24", 100_000, 0.04, "USD", "SOFR"
+        )
+        asset = qs.Trade(deposit, "2026-02-24", qs.Side.LongReceive)
+        debt = qs.Trade(deposit, "2026-02-24", qs.Side.ShortPay, notional=25_000)
+        export = _interop.trade_batch_v1
+        self.assertEqual(export(()), b"")
+        first = export((asset,))
+        second = export((debt,))
+        self.assertIsInstance(first, bytes)
+        self.assertNotEqual(first, second)
+        self.assertEqual(export((asset, debt, asset)), first + second + first)
+        self.assertEqual(deposit.notional, 100_000)
+
+    def test_native_issuance_rejects_truncated_positions(self):
+        """An incomplete transfer cannot produce a signed pricing trade."""
+        with self.assertRaises(qs.QuantSupportError):
+            _interop.signed_deposit_v1(b"")
+        with self.assertRaises(qs.QuantSupportError):
+            _interop.signed_loan_v1(b"", b"")
+
     def test_short_pay_direction_and_spelling(self):
         self.assertEqual(qs.Side.LongReceive.sign(), 1.0)
         self.assertEqual(qs.Side.ShortPay.sign(), -1.0)
