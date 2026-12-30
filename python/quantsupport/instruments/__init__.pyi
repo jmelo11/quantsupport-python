@@ -294,13 +294,18 @@ class LoanRepaymentStructure:
         ----------
         residual_fraction : float
             Finite fraction of original principal reserved for maturity, between
-            0 and 1 inclusive; 0.25 means 25%. Validated when building a Loan.
+            0 and 1 inclusive. A value of 0.25 reserves 25% for maturity.
 
         Returns
         -------
         LoanRepaymentStructure
             French instalments with a residual balloon. Prepayment reduces the
-            expected balloon proportionally, not the contractual schedule.
+            expected balloon proportionally. Contractual payments stay fixed.
+
+        Raises
+        ------
+        QuantSupportValueError
+            If the residual fraction is nonfinite or outside [0, 1].
         """
         ...
 
@@ -311,14 +316,18 @@ class LoanRepaymentStructure:
         Parameters
         ----------
         obj : str or Mapping[str, Any]
-            Tagged dictionary returned by ``to_dict()``; legacy unit-variant
-            strings are also accepted. Economic constraints are
-            checked when constructing a Loan, not during deserialization.
+            Tagged dictionary returned by ``to_dict()`` or a legacy unit-variant
+            string. Deserialization checks the balloon fraction immediately.
 
         Returns
         -------
         LoanRepaymentStructure
             Deserialized contractual principal amortization terms.
+
+        Raises
+        ------
+        QuantSupportValueError
+            If the balloon fraction is nonfinite or outside [0, 1].
         """
         ...
 
@@ -341,7 +350,22 @@ class LoanRepaymentStructure:
 
 @final
 class PrepaymentModelConfiguration:
-    """Annual decimal CPR parameters applied after scheduled principal."""
+    """Describe early repayment of principal in loan valuation and balance sheet simulation.
+
+    A conditional prepayment rate (CPR) is the annual share of surviving
+    principal expected to repay early. The interval fraction applies after
+    scheduled amortization. With 100,000 outstanding, 20,000 due and a
+    conditional interval fraction of 10%, the borrower prepays 8,000 and
+    72,000 remains. Future instalments shrink with the remaining balance.
+
+    A loan uses its assumption on coupon dates. A portfolio can override
+    it for all existing and newly issued loans with a common review
+    calendar and exposure day count via ``Portfolio.set_prepayment_model``.
+
+    Rates are annual decimals. For example, 0.19 means 19% annual CPR,
+    which gives a 10% conditional repayment over half a year. Factories
+    and ``from_dict`` raise QuantSupportValueError for invalid assumptions.
+    """
 
     @staticmethod
     def no_prepayment() -> PrepaymentModelConfiguration:
@@ -356,20 +380,29 @@ class PrepaymentModelConfiguration:
 
     @staticmethod
     def constant_annual_cpr(cpr: float) -> PrepaymentModelConfiguration:
-        """Use annual CPR in [0, 1]; convert to each interval's conditional probability.
+        """Apply a constant annual conditional prepayment rate to surviving principal.
+
+        For an exposure of t years the fraction is ``1 - (1 - cpr)**t``.
+        A portfolio override measures exposure with its specified day count.
 
         Parameters
         ----------
         cpr : float
             Annual conditional prepayment rate as a finite decimal fraction
-            in [0, 1], validated by Loan construction. Interval prepayment
-            probability is ``1 - (1 - cpr)**year_fraction``. One full month uses
-            1/12 of a year. Other intervals use the coupon's accrual fraction.
+            in [0, 1]. The factory checks it immediately. Interval prepayment
+            probability is ``1 - (1 - cpr)**year_fraction``. At loan level one
+            full month uses 1/12 of a year. Other intervals use the
+            coupon's accrual fraction.
 
         Returns
         -------
         PrepaymentModelConfiguration
             Constant annual CPR applied after scheduled principal payments.
+
+        Raises
+        ------
+        QuantSupportValueError
+            If the annual CPR is nonfinite or outside [0, 1].
         """
         ...
 
@@ -382,15 +415,20 @@ class PrepaymentModelConfiguration:
         Parameters
         ----------
         points : Sequence[tuple[Date or datetime.date or str, float]]
-            Effective-date/annual-decimal-CPR pairs, with strictly increasing
-            dates and finite CPRs in [0, 1], validated by Loan construction.
-            Each interval uses the latest point at or before its start.
+            At least one pair with strictly increasing dates and annual
+            decimal CPRs in [0, 1]. Each interval uses the most recent rate
+            at its start. Changes during an interval first affect the next one.
 
         Returns
         -------
         PrepaymentModelConfiguration
-            Piecewise-constant CPR curve; zero before the first point and the
-            final CPR thereafter.
+            Piecewise-constant CPR curve. The rate is zero before the first
+            point and stays at the final CPR after the last point.
+
+        Raises
+        ------
+        QuantSupportValueError
+            If the curve is empty, the dates repeat or decrease, or a CPR is invalid.
         """
         ...
 
@@ -398,13 +436,17 @@ class PrepaymentModelConfiguration:
     def refinancing_incentive(
         base_cpr: float, incentive_multiplier: float, maximum_cpr: float
     ) -> PrepaymentModelConfiguration:
-        """Use capped CPR from positive coupon-minus-refinancing incentive; needs a pricer index.
+        """Increase the annual CPR when refinancing offers a cheaper rate.
+
+        With a 5% loan coupon, a 3% benchmark, multiplier two and base CPR
+        of 4%, annual CPR rises to 8% if the cap permits it. Set the index
+        with ``refinancing_benchmark_index`` in a loan pricing configuration.
 
         Parameters
         ----------
         base_cpr : float
-            Finite annual decimal CPR without a positive refinancing incentive;
-            must satisfy ``0 <= base_cpr <= maximum_cpr`` at Loan construction.
+            Annual decimal CPR without a positive refinancing incentive.
+            It must satisfy ``0 <= base_cpr <= maximum_cpr``.
         incentive_multiplier : float
             Finite nonnegative multiplier of the positive difference between
             contractual coupon rate and refinancing benchmark rate, both decimals.
@@ -415,25 +457,35 @@ class PrepaymentModelConfiguration:
         Returns
         -------
         PrepaymentModelConfiguration
-            Incentive-based terms requiring refinancing_benchmark_index in the
-            context's Loan PricerConfiguration.
+            Incentive-based terms requiring an observed refinancing benchmark.
+
+        Raises
+        ------
+        QuantSupportValueError
+            If parameters are nonfinite, the multiplier is negative, or the base
+            and cap violate ``0 <= base_cpr <= maximum_cpr <= 1``.
         """
         ...
 
     @staticmethod
     def from_dict(obj: str | Mapping[str, Any]) -> PrepaymentModelConfiguration:
-        """Deserialize native prepayment terms; Loan construction validates constraints.
+        """Load the native terms and check the economic assumptions immediately.
 
         Parameters
         ----------
         obj : str or Mapping[str, Any]
-            Tagged dictionary returned by ``to_dict()``; legacy unit-variant
-            strings are also accepted. Annual CPR values are decimals, not percentages.
+            Tagged dictionary returned by ``to_dict()`` or a legacy unit-variant
+            string. Use annual decimal rates, such as 0.05 for 5% CPR.
 
         Returns
         -------
         PrepaymentModelConfiguration
             Deserialized conditional prepayment terms.
+
+        Raises
+        ------
+        QuantSupportValueError
+            If the CPR, dated assumptions or refinancing terms are invalid.
         """
         ...
 

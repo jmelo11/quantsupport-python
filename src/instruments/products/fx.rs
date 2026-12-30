@@ -17,15 +17,15 @@ use crate::{
 #[pyclass(module = "quantsupport", name = "FxForward", extends = Instrument, from_py_object, subclass, dict, unsendable)]
 #[derive(Clone)]
 pub struct FxForwardPy {
-    pub identifier: String,
-    pub delivery_date: Date,
-    pub base_currency: Currency,
-    pub quote_currency: Currency,
-    pub forward_price: Option<f64>,
-    pub forward_points: Option<f64>,
-    pub day_counter: Option<DayCounter>,
-    pub fixing_date: Option<Date>,
-    pub settlement_currency: Option<Currency>,
+    identifier: String,
+    delivery_date: Date,
+    base_currency: Currency,
+    quote_currency: Currency,
+    forward_price: Option<f64>,
+    forward_points: Option<f64>,
+    day_counter: Option<DayCounter>,
+    fixing_date: Option<Date>,
+    settlement_currency: Option<Currency>,
 }
 
 impl FxForwardPy {
@@ -112,13 +112,13 @@ impl FxForwardPy {
 }
 
 contract_getters! { FxForwardPy, this, py;
-    delivery_date: crate::time::Date => crate::time::Date { inner: this.delivery_date };
+    delivery_date: crate::time::Date => crate::time::Date::from(this.delivery_date);
     base_currency: crate::common::enums::Currency => this.base_currency.into();
     quote_currency: crate::common::enums::Currency => this.quote_currency.into();
     forward_price: Option<f64> => this.forward_price;
     forward_points: Option<f64> => this.forward_points;
     day_counter: Option<crate::common::enums::DayCounter> => this.day_counter.map(|value| value.into());
-    fixing_date: Option<crate::time::Date> => this.fixing_date.map(|value| crate::time::Date { inner: value });
+    fixing_date: Option<crate::time::Date> => this.fixing_date.map(crate::time::Date::from);
     settlement_currency: Option<crate::common::enums::Currency> => this.settlement_currency.map(|value| value.into());
 }
 
@@ -148,12 +148,12 @@ impl FxForwardPy {
 #[pyclass(module = "quantsupport", name = "FxOption", extends = Instrument, from_py_object, subclass, dict, unsendable)]
 #[derive(Clone)]
 pub struct FxOptionPy {
-    pub identifier: String,
-    pub expiry_date: Date,
-    pub strike: f64,
-    pub option_type: EuroOptionType,
-    pub base_currency: Currency,
-    pub quote_currency: Currency,
+    identifier: String,
+    expiry_date: Date,
+    strike: f64,
+    option_type: EuroOptionType,
+    base_currency: Currency,
+    quote_currency: Currency,
 }
 
 impl FxOptionPy {
@@ -218,7 +218,7 @@ impl FxOptionPy {
 }
 
 contract_getters! { FxOptionPy, this, py;
-    expiry_date: crate::time::Date => crate::time::Date { inner: this.expiry_date };
+    expiry_date: crate::time::Date => crate::time::Date::from(this.expiry_date);
     strike: f64 => this.strike;
     option_type: crate::common::enums::OptionType => this.option_type.into();
     base_currency: crate::common::enums::Currency => this.base_currency.into();

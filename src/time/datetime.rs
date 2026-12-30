@@ -10,7 +10,13 @@ use crate::{common::conversion::qs_err, time::Date};
 #[pyclass(module = "quantsupport", eq, ord, frozen, hash, from_py_object)]
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct DateTime {
-    pub inner: QsDateTime,
+    inner: QsDateTime,
+}
+
+impl From<QsDateTime> for DateTime {
+    fn from(inner: QsDateTime) -> Self {
+        Self { inner }
+    }
 }
 
 /// Accepts the native value, an RFC 3339 string, or an aware Python datetime.
@@ -70,9 +76,7 @@ impl DateTime {
     /// UTC calendar date as a library Date.
     #[getter]
     fn date(&self) -> Date {
-        Date {
-            inner: self.inner.date(),
-        }
+        Date::from(self.inner.date())
     }
 
     #[getter]

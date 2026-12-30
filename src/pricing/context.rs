@@ -1,5 +1,5 @@
 //! The Python `PricingContext` — a context manager wrapping the Rust
-//! [`quantsupport::prelude::PricingContext`].
+//! [`quantsupport::core::pricingcontext::PricingContext`].
 //!
 //! All market data and configurations are passed as typed objects
 //! ([`crate::market::stores`]); the base-curve definition lives in a dedicated
@@ -9,26 +9,43 @@
 mod dispatch;
 mod script;
 
-use std::{borrow::Cow, collections::HashMap};
+use std::{borrow::Cow, collections::HashMap, mem::take, ptr::from_ref};
 
 use pyo3::{
+    exceptions::PyValueError,
     pyclass, pymethods,
     types::{PyAnyMethods, PyType},
     Bound, IntoPyObject, Py, PyAny, PyClassInitializer, PyRef, PyResult, Python,
 };
 use quantsupport::{
-    prelude::{
-        ConstructedElementRequest, ConstructedElementStore,
-        EvaluationResults as QsEvaluationResults, FixedIncomeDiscountPolicy, Level, MarketData,
-        MarketDataProvider, MarketDataRequest, PortfolioPricer, Pricer,
-        PricingContext as QsPricingContext, QSError, QuoteSelector, QuoteStore as QsQuoteStore,
-        Recording, Request as QsRequest, RiskContext as QsRiskContext, XVAEngine,
+    ad::{Recording, RecordingScope},
+    core::{
+        collateral, evaluationresults,
+        marketdatahandling::{
+            constructedelementrequest::ConstructedElementRequest,
+            constructedelementstore::ConstructedElementStore,
+            marketdata::{MarketData, MarketDataProvider, MarketDataRequest},
+        },
+        pricer::Pricer,
+        pricingcontext,
+        request::Request,
+        riskcontext,
     },
-    utils::errors::Result as QsResult,
+    indices::marketindex,
+    models::lgm::lgmmarketmodelbuilder::LGMMarketModelBuilder,
+    pricers::portfoliopricer::PortfolioPricer,
+    quotes::{quote::Level, quoteselector::QuoteSelector, quotestore},
+    simulations::MarketRequirements,
+    utils::errors::{QSError, Result},
+    xva::engine::XVAEngine,
 };
 
 use crate::{
-    common::conversion::{extract_level, extract_market_index, extract_requests, qs_err},
+    common::{
+        conversion::{extract_level, extract_market_index, extract_requests, qs_err},
+        enums::{self, Currency, MarketIndex},
+        errors::{invalid_value, not_found, state_error},
+    },
     instruments::{products::RateFuturesPy, scripting::ScriptedProduct},
     market::{
         forward::ForwardMarketConfiguration,
@@ -40,16 +57,14 @@ use crate::{
         },
         views::{DiscountCurve, Simulation, VolatilityCube, VolatilitySurface},
     },
+    portfolio::Portfolio,
     pricing::{
-        collateral::{
-            FixedIncomeDiscountPolicy as PyFixedIncomeDiscountPolicy, SingleCurveCSADiscountPolicy,
-        },
+        collateral::{FixedIncomeDiscountPolicy, SingleCurveCSADiscountPolicy},
         extension::{call_pricer, PricerRegistry, Trade},
-        portfolio::Portfolio,
         results::EvaluationResults,
         riskcontext::{ContextMarketView, RiskBasis, RiskContext, ZeroRateRisk},
     },
-    time::Date,
+    time::{Date, DateTime},
     xva::{NettingSet, XvaConfig, XvaResult},
 };
 
@@ -103,8 +118,9 @@ use crate::{
 ///     Survival-curve construction inputs. None, the default, configures no credit
 ///     curves.
 /// anchor_fixings : bool, optional
-///     True, the default, requires stored index fixings strictly before evaluation;
-///     today and future project. False projects all observations from curves.
+///     True requires historical rates and uses today's publication when
+///     present, including zero. Missing today and future resets are forecast.
+///     False projects all rates from curves, including past observations.
 ///
 /// Examples
 /// --------
@@ -129,20 +145,22 @@ use crate::{
     dict
 )]
 pub struct PricingContext {
-    inner: QsPricingContext,
+    inner: pricingcontext::PricingContext,
     initialized: bool,
     fully_constructed: bool,
     generation: u64,
     python_pricers: PricerRegistry,
-    fixed_income_policy: Option<PyFixedIncomeDiscountPolicy>,
+    fixed_income_policy: Option<FixedIncomeDiscountPolicy>,
     risk_basis: Option<RiskBasis>,
-    risk_context: Option<QsRiskContext<'static>>,
+    risk_context: Option<riskcontext::RiskContext<'static>>,
 }
 
 impl PricingContext {
+    /// Wrap a dated market snapshot without carrying forward a prior scenario
+    /// or risk capture. Curves are constructed on demand after entry.
     pub fn from_snapshot_context(
-        inner: QsPricingContext,
-        fixed_income_policy: Option<PyFixedIncomeDiscountPolicy>,
+        inner: pricingcontext::PricingContext,
+        fixed_income_policy: Option<FixedIncomeDiscountPolicy>,
     ) -> Self {
         Self {
             inner,
@@ -156,24 +174,52 @@ impl PricingContext {
         }
     }
 
+    /// Process-local identity used to apply a shock only to its active context.
+    /// This value has no financial meaning outside the lifetime of the context.
     pub fn key(&self) -> usize {
-        std::ptr::from_ref(self) as usize
+        from_ref(self) as usize
     }
 
+    /// Version of the active inputs. A scenario from an earlier version
+    /// cannot safely supply prices after the market has been replaced.
     pub const fn generation(&self) -> u64 {
         self.generation
     }
 
-    pub const fn base_context(&self) -> &QsPricingContext {
+    /// Opening date, currency and model assignments before scenario shocks.
+    /// Use the active market view to price or request shocked curves.
+    pub const fn base_context(&self) -> &pricingcontext::PricingContext {
         &self.inner
     }
 
+    /// Resolve the native joint rate model from this context's curve assignments.
+    /// Calibration is outside the AD capture used for risk to fitted parameters.
+    pub fn projection_model(
+        &self,
+        reference: &marketindex::MarketIndex,
+        requirements: &MarketRequirements,
+    ) -> PyResult<LGMMarketModelBuilder> {
+        let _scope = RecordingScope::new();
+        LGMMarketModelBuilder::for_projection(
+            &self.inner,
+            &self.market_view()?,
+            reference,
+            requirements,
+        )
+        .map_err(qs_err)
+    }
+
+    /// Resolve publications, quotes and curves for the current Python scope.
+    /// A quote shock also rebuilds a transformed risk basis when necessary.
+    ///
+    /// # Errors
+    /// Requires an active context, compatible scenario inputs and valid curves.
     pub fn market_view(&self) -> PyResult<ContextMarketView<'_>> {
         self.require_initialized()?;
-        let base = crate::market::scenario::market_view(self, self.generation, &self.inner)?;
+        let base = market_view(self, self.generation, &self.inner)?;
         let mut risk = self.risk_context.as_ref().map(Cow::Borrowed);
         if let Some(basis) = &self.risk_basis {
-            let mut quotes = QsQuoteStore::new(self.inner.evaluation_date());
+            let mut quotes = quotestore::QuoteStore::new(self.inner.evaluation_date());
             let mut changed = false;
             for (identifier, original) in self.inner.quote_store().quotes() {
                 if let Some(quote) = base.select(identifier) {
@@ -188,12 +234,12 @@ impl PricingContext {
                 risk = Some(Cow::Owned(basis.build(&shocked)?));
             }
         }
-        Ok(ContextMarketView { base, risk })
+        Ok(ContextMarketView::new(base, risk))
     }
 
     fn require_mutable_market(&self) -> PyResult<()> {
         if self.risk_basis.is_some() {
-            return Err(crate::common::errors::state_error(
+            return Err(state_error(
                 "RiskContext market inputs are read-only; change the original PricingContext and create a new risk view",
             ));
         }
@@ -204,7 +250,7 @@ impl PricingContext {
         self.require_initialized()?;
         // Input replacement creates an independent request cache. In particular,
         // exiting the derived context must not clear the original context's cache.
-        let mut inner = self.inner.clone().with_quote_store(self.quotes()?.inner);
+        let mut inner = self.inner.clone().with_quote_store(self.quotes()?.into());
         if let Some(timestamp) = self.inner.snapshot_timestamp() {
             inner = inner.with_snapshot_timestamp(timestamp);
         }
@@ -236,14 +282,14 @@ impl PricingContext {
     /// Rebuilds initialized market data after a public input is reassigned.
     fn update_market_inputs(
         &mut self,
-        update: impl FnOnce(QsPricingContext) -> QsPricingContext,
+        update: impl FnOnce(pricingcontext::PricingContext) -> pricingcontext::PricingContext,
     ) -> PyResult<()> {
         self.require_mutable_market()?;
         let rebuild = self.initialized;
         self.initialized = false;
         self.fully_constructed = false;
         self.generation += 1;
-        self.inner = update(std::mem::take(&mut self.inner))
+        self.inner = update(take(&mut self.inner))
             .with_constructed_elements(ConstructedElementStore::default());
         if rebuild {
             self.inner.validate().map_err(qs_err)?;
@@ -254,7 +300,7 @@ impl PricingContext {
 
     /// Builds the configured fixed-income policy, using the context base curve
     /// when no explicit currency mapping was supplied.
-    pub fn build_loan_discount_policy(&self) -> FixedIncomeDiscountPolicy {
+    pub fn build_loan_discount_policy(&self) -> collateral::FixedIncomeDiscountPolicy {
         self.bond_discount_policy(false)
     }
 
@@ -262,15 +308,19 @@ impl PricingContext {
     ///
     /// `prefer_instrument_index` affects only the default policy; an explicit
     /// context policy supplies its own preference and currency/index mappings.
-    fn bond_discount_policy(&self, prefer_instrument_index: bool) -> FixedIncomeDiscountPolicy {
+    fn bond_discount_policy(
+        &self,
+        prefer_instrument_index: bool,
+    ) -> collateral::FixedIncomeDiscountPolicy {
         self.fixed_income_policy.as_ref().map_or_else(
             || {
-                FixedIncomeDiscountPolicy::new(prefer_instrument_index).with_discount_curve_index(
-                    self.inner.base_currency(),
-                    self.inner.base_index().clone(),
-                )
+                collateral::FixedIncomeDiscountPolicy::new(prefer_instrument_index)
+                    .with_discount_curve_index(
+                        self.inner.base_currency(),
+                        self.inner.base_index().clone(),
+                    )
             },
-            PyFixedIncomeDiscountPolicy::build,
+            FixedIncomeDiscountPolicy::build,
         )
     }
     /// Checks that curves and other configured market elements are initialized.
@@ -281,7 +331,7 @@ impl PricingContext {
         if self.initialized {
             Ok(())
         } else {
-            Err(crate::common::errors::state_error(
+            Err(state_error(
                 "PricingContext is not initialized; use it inside a `with` block \
                  or call initialize() first",
             ))
@@ -319,13 +369,13 @@ impl PricingContext {
         pricer_configurations: Option<Vec<PricerConfiguration>>,
         simulations: Option<Vec<SimulationConfiguration>>,
         csa_policy: Option<SingleCurveCSADiscountPolicy>,
-        fixed_income_policy: Option<PyFixedIncomeDiscountPolicy>,
+        fixed_income_policy: Option<FixedIncomeDiscountPolicy>,
         quote_level: Option<&Bound<'_, PyAny>>,
         credit_curves: Option<Vec<CreditCurveConfiguration>>,
         anchor_fixings: bool,
         dividend_curves: Option<Vec<CurveConfiguration>>,
     ) -> PyResult<Self> {
-        let mut ctx = QsPricingContext::new()
+        let mut ctx = pricingcontext::PricingContext::new()
             .with_anchor_fixings(anchor_fixings)
             .with_quote_level(
                 quote_level
@@ -333,50 +383,40 @@ impl PricingContext {
                     .transpose()?
                     .unwrap_or(Level::Mid),
             )
-            .with_quote_store(quotes.inner)
-            .with_curve_configurations(curves.into_iter().map(|c| c.inner).collect());
+            .with_quote_store(quotes.into())
+            .with_curve_configurations(curves.into_iter().map(Into::into).collect());
 
         if let Some(f) = fixings {
-            ctx = ctx.with_fixing_store(f.inner);
+            ctx = ctx.with_fixing_store(f.into());
         }
         if let Some(f) = fx {
-            ctx = ctx.with_fx_store(f.inner);
+            ctx = ctx.with_fx_store(f.into());
         }
         if let Some(v) = volatility_surfaces {
-            ctx = ctx
-                .with_volatility_surface_configurations(v.into_iter().map(|c| c.inner).collect());
+            ctx =
+                ctx.with_volatility_surface_configurations(v.into_iter().map(Into::into).collect());
         }
         if let Some(v) = volatility_cubes {
-            ctx = ctx.with_volatility_cube_configurations(v.into_iter().map(|c| c.inner).collect());
+            ctx = ctx.with_volatility_cube_configurations(v.into_iter().map(Into::into).collect());
         }
         if let Some(configurations) = pricer_configurations {
-            ctx = ctx.with_pricer_configurations(
-                configurations
-                    .into_iter()
-                    .map(|configuration| configuration.inner)
-                    .collect(),
-            );
+            ctx = ctx
+                .with_pricer_configurations(configurations.into_iter().map(Into::into).collect());
         }
         if let Some(s) = simulations {
-            ctx = ctx.with_simulation_configurations(s.into_iter().map(|c| c.inner).collect());
+            ctx = ctx.with_simulation_configurations(s.into_iter().map(Into::into).collect());
         }
         if let Some(d) = csa_policy {
             ctx = ctx.with_csa_policy(&d.build());
         }
         if let Some(configurations) = dividend_curves {
             ctx = ctx.with_dividend_curve_configurations(
-                configurations
-                    .into_iter()
-                    .map(|configuration| configuration.inner)
-                    .collect(),
+                configurations.into_iter().map(Into::into).collect(),
             );
         }
         if let Some(configurations) = credit_curves {
             ctx = ctx.with_credit_curve_configurations(
-                configurations
-                    .into_iter()
-                    .map(|configuration| configuration.inner)
-                    .collect(),
+                configurations.into_iter().map(Into::into).collect(),
             );
         }
 
@@ -402,7 +442,7 @@ impl PricingContext {
         configuration: &ForwardMarketConfiguration,
     ) -> PyResult<Self> {
         let view = market_view(self, self.generation, &self.inner)?;
-        let inner = view.advance_to(&configuration.inner).map_err(qs_err)?;
+        let inner = view.advance_to(configuration.native()).map_err(qs_err)?;
         let mut result = Self::from_snapshot_context(inner, self.fixed_income_policy.clone());
         result.python_pricers = self.python_pricers.clone_ref(py);
         Ok(result)
@@ -431,12 +471,10 @@ impl PricingContext {
     /// Reference date of the underlying quote store.
     #[getter]
     fn reference_date(&self) -> Date {
-        Date {
-            inner: self.inner.quote_store().reference_date(),
-        }
+        Date::from(self.inner.quote_store().reference_date())
     }
 
-    /// True requires historical fixings; false projects every observation from curves.
+    /// Anchor history and today's published rates. False projects every rate.
     #[getter]
     fn anchor_fixings(&self) -> bool {
         self.inner.anchor_fixings()
@@ -454,22 +492,18 @@ impl PricingContext {
     /// Alias for `reference_date`, matching the `MarketDataProvider` contract.
     #[getter]
     fn evaluation_date(&self) -> Date {
-        Date {
-            inner: self.inner.evaluation_date(),
-        }
+        Date::from(self.inner.evaluation_date())
     }
 
     /// Selected observation instant as a DateTime, or None after inputs change.
     #[getter]
-    fn snapshot_timestamp(&self) -> Option<crate::time::DateTime> {
-        self.inner
-            .snapshot_timestamp()
-            .map(|inner| crate::time::DateTime { inner })
+    fn snapshot_timestamp(&self) -> Option<DateTime> {
+        self.inner.snapshot_timestamp().map(DateTime::from)
     }
 
     /// Quote level used for construction and calibration; defaults to `Level.Mid`.
     #[getter]
-    fn quote_level(&self) -> crate::common::enums::Level {
+    fn quote_level(&self) -> enums::Level {
         self.inner.quote_level().into()
     }
 
@@ -477,54 +511,46 @@ impl PricingContext {
     #[getter]
     fn quotes(&self) -> PyResult<QuoteStore> {
         if !self.initialized {
-            return Ok(QuoteStore {
-                inner: self.inner.quote_store().clone(),
-            });
+            return Ok(QuoteStore::from(self.inner.quote_store().clone()));
         }
         let view = self.market_view()?;
-        let mut quotes = QsQuoteStore::new(self.inner.evaluation_date());
+        let mut quotes = quotestore::QuoteStore::new(self.inner.evaluation_date());
         for identifier in self.inner.quote_store().quotes().keys() {
             if let Some(quote) = view.select(identifier) {
                 quotes.add_quote(quote);
             }
         }
-        Ok(QuoteStore { inner: quotes })
+        Ok(QuoteStore::from(quotes))
     }
 
     /// Historical fixings available to built-in and Python pricers.
     #[getter]
     fn fixings(&self) -> FixingStore {
-        FixingStore {
-            inner: self.inner.fixing_store().clone(),
-        }
+        FixingStore::from(self.inner.fixing_store().clone())
     }
 
     /// FX spot store available to built-in and Python pricers.
     #[getter]
     fn fx(&self) -> FxStore {
-        FxStore {
-            inner: self.inner.fx_store().clone(),
-        }
+        FxStore::from(self.inner.fx_store().clone())
     }
 
     /// Base collateral currency used for curve construction.
     #[getter]
-    fn base_currency(&self) -> crate::common::enums::Currency {
+    fn base_currency(&self) -> Currency {
         self.inner.base_currency().into()
     }
 
     /// Base collateral/remuneration index used by the context.
     #[getter]
-    fn base_index(&self) -> crate::common::enums::MarketIndex {
-        crate::common::enums::MarketIndex {
-            inner: self.inner.base_index().clone(),
-        }
+    fn base_index(&self) -> MarketIndex {
+        MarketIndex::from(self.inner.base_index().clone())
     }
 
     /// Default collateral policy used for curve construction and derivative valuation.
     #[getter]
     fn csa_policy(&self) -> SingleCurveCSADiscountPolicy {
-        quantsupport::prelude::SingleCurveCSADiscountPolicy::new(
+        collateral::SingleCurveCSADiscountPolicy::new(
             self.inner.base_index().clone(),
             self.inner.base_currency(),
         )
@@ -537,7 +563,8 @@ impl PricingContext {
         self.inner
             .curve_configurations()
             .iter()
-            .map(|c| CurveConfiguration { inner: c.clone() })
+            .cloned()
+            .map(CurveConfiguration::from)
             .collect()
     }
 
@@ -547,9 +574,8 @@ impl PricingContext {
         self.inner
             .credit_curve_configurations()
             .iter()
-            .map(|configuration| CreditCurveConfiguration {
-                inner: configuration.clone(),
-            })
+            .cloned()
+            .map(CreditCurveConfiguration::from)
             .collect()
     }
 
@@ -559,9 +585,8 @@ impl PricingContext {
         self.inner
             .dividend_curve_configurations()
             .iter()
-            .map(|configuration| CurveConfiguration {
-                inner: configuration.clone(),
-            })
+            .cloned()
+            .map(CurveConfiguration::from)
             .collect()
     }
 
@@ -571,12 +596,7 @@ impl PricingContext {
         value: Vec<CurveConfiguration>,
     ) -> PyResult<()> {
         self.update_market_inputs(|context| {
-            context.with_dividend_curve_configurations(
-                value
-                    .into_iter()
-                    .map(|configuration| configuration.inner)
-                    .collect(),
-            )
+            context.with_dividend_curve_configurations(value.into_iter().map(Into::into).collect())
         })
     }
 
@@ -586,7 +606,8 @@ impl PricingContext {
         self.inner
             .volatility_surface_configurations()
             .iter()
-            .map(|c| VolatilitySurfaceConfiguration { inner: c.clone() })
+            .cloned()
+            .map(VolatilitySurfaceConfiguration::from)
             .collect()
     }
 
@@ -596,7 +617,8 @@ impl PricingContext {
         self.inner
             .volatility_cube_configurations()
             .iter()
-            .map(|c| VolatilityCubeConfiguration { inner: c.clone() })
+            .cloned()
+            .map(VolatilityCubeConfiguration::from)
             .collect()
     }
 
@@ -606,7 +628,8 @@ impl PricingContext {
         self.inner
             .simulation_configurations()
             .iter()
-            .map(|c| SimulationConfiguration { inner: c.clone() })
+            .cloned()
+            .map(SimulationConfiguration::from)
             .collect()
     }
 
@@ -616,20 +639,19 @@ impl PricingContext {
         self.inner
             .pricer_configurations()
             .iter()
-            .map(|configuration| PricerConfiguration {
-                inner: configuration.clone(),
-            })
+            .cloned()
+            .map(PricerConfiguration::from)
             .collect()
     }
 
     /// Fixed-income discount policy, or None for the context base-curve policy.
     #[getter]
-    fn fixed_income_policy(&self) -> Option<PyFixedIncomeDiscountPolicy> {
+    fn fixed_income_policy(&self) -> Option<FixedIncomeDiscountPolicy> {
         self.fixed_income_policy.clone()
     }
 
     #[setter]
-    fn set_fixed_income_policy(&mut self, policy: Option<PyFixedIncomeDiscountPolicy>) {
+    fn set_fixed_income_policy(&mut self, policy: Option<FixedIncomeDiscountPolicy>) {
         self.fixed_income_policy = policy;
     }
 
@@ -646,28 +668,23 @@ impl PricingContext {
 
     #[setter]
     fn set_quotes(&mut self, value: QuoteStore) -> PyResult<()> {
-        self.update_market_inputs(|context| context.with_quote_store(value.inner))
+        self.update_market_inputs(|context| context.with_quote_store(value.into()))
     }
 
     #[setter]
     fn set_fixings(&mut self, value: FixingStore) -> PyResult<()> {
-        self.update_market_inputs(|context| context.with_fixing_store(value.inner))
+        self.update_market_inputs(|context| context.with_fixing_store(value.into()))
     }
 
     #[setter]
     fn set_fx(&mut self, value: FxStore) -> PyResult<()> {
-        self.update_market_inputs(|context| context.with_fx_store(value.inner))
+        self.update_market_inputs(|context| context.with_fx_store(value.into()))
     }
 
     #[setter]
     fn set_curves(&mut self, value: Vec<CurveConfiguration>) -> PyResult<()> {
         self.update_market_inputs(|context| {
-            context.with_curve_configurations(
-                value
-                    .into_iter()
-                    .map(|configuration| configuration.inner)
-                    .collect(),
-            )
+            context.with_curve_configurations(value.into_iter().map(Into::into).collect())
         })
     }
 
@@ -677,12 +694,7 @@ impl PricingContext {
         value: Vec<CreditCurveConfiguration>,
     ) -> PyResult<()> {
         self.update_market_inputs(|context| {
-            context.with_credit_curve_configurations(
-                value
-                    .into_iter()
-                    .map(|configuration| configuration.inner)
-                    .collect(),
-            )
+            context.with_credit_curve_configurations(value.into_iter().map(Into::into).collect())
         })
     }
 
@@ -692,12 +704,8 @@ impl PricingContext {
         value: Vec<VolatilitySurfaceConfiguration>,
     ) -> PyResult<()> {
         self.update_market_inputs(|context| {
-            context.with_volatility_surface_configurations(
-                value
-                    .into_iter()
-                    .map(|configuration| configuration.inner)
-                    .collect(),
-            )
+            context
+                .with_volatility_surface_configurations(value.into_iter().map(Into::into).collect())
         })
     }
 
@@ -707,12 +715,7 @@ impl PricingContext {
         value: Vec<VolatilityCubeConfiguration>,
     ) -> PyResult<()> {
         self.update_market_inputs(|context| {
-            context.with_volatility_cube_configurations(
-                value
-                    .into_iter()
-                    .map(|configuration| configuration.inner)
-                    .collect(),
-            )
+            context.with_volatility_cube_configurations(value.into_iter().map(Into::into).collect())
         })
     }
 
@@ -722,24 +725,14 @@ impl PricingContext {
         value: Vec<SimulationConfiguration>,
     ) -> PyResult<()> {
         self.update_market_inputs(|context| {
-            context.with_simulation_configurations(
-                value
-                    .into_iter()
-                    .map(|configuration| configuration.inner)
-                    .collect(),
-            )
+            context.with_simulation_configurations(value.into_iter().map(Into::into).collect())
         })
     }
 
     #[setter]
     fn set_pricer_configurations(&mut self, value: Vec<PricerConfiguration>) -> PyResult<()> {
         self.update_market_inputs(|context| {
-            context.with_pricer_configurations(
-                value
-                    .into_iter()
-                    .map(|configuration| configuration.inner)
-                    .collect(),
-            )
+            context.with_pricer_configurations(value.into_iter().map(Into::into).collect())
         })
     }
 
@@ -758,11 +751,10 @@ impl PricingContext {
             .constructed_elements()
             .discount_curves()
             .values()
-            .map(|element| DiscountCurve {
-                element: element.clone(),
-            })
+            .cloned()
+            .map(DiscountCurve::from)
             .collect();
-        elements.sort_by_key(|item| item.element.market_index().to_string());
+        elements.sort_by_key(DiscountCurve::index_name);
         Ok(elements)
     }
 
@@ -775,12 +767,9 @@ impl PricingContext {
         market
             .constructed_elements()
             .discount_curve(&idx)
-            .map(|element| DiscountCurve {
-                element: element.clone(),
-            })
-            .ok_or_else(|| {
-                crate::common::errors::not_found(format!("No DiscountCurve for '{idx}'"))
-            })
+            .cloned()
+            .map(DiscountCurve::from)
+            .ok_or_else(|| not_found(format!("No DiscountCurve for '{idx}'")))
     }
 
     /// Resolves all configured volatility surfaces in the active market view.
@@ -800,11 +789,10 @@ impl PricingContext {
             .constructed_elements()
             .volatility_surfaces()
             .values()
-            .map(|element| VolatilitySurface {
-                element: element.clone(),
-            })
+            .cloned()
+            .map(VolatilitySurface::from)
             .collect();
-        elements.sort_by_key(|item| item.element.market_index().to_string());
+        elements.sort_by_key(VolatilitySurface::index_name);
         Ok(elements)
     }
 
@@ -817,12 +805,9 @@ impl PricingContext {
         market
             .constructed_elements()
             .volatility_surface(&idx)
-            .map(|element| VolatilitySurface {
-                element: element.clone(),
-            })
-            .ok_or_else(|| {
-                crate::common::errors::not_found(format!("No VolatilitySurface for '{idx}'"))
-            })
+            .cloned()
+            .map(VolatilitySurface::from)
+            .ok_or_else(|| not_found(format!("No VolatilitySurface for '{idx}'")))
     }
 
     /// Resolves all configured volatility cubes in the active market view.
@@ -840,11 +825,10 @@ impl PricingContext {
             .constructed_elements()
             .volatility_cubes()
             .values()
-            .map(|element| VolatilityCube {
-                element: element.clone(),
-            })
+            .cloned()
+            .map(VolatilityCube::from)
             .collect();
-        elements.sort_by_key(|item| item.element.market_index().to_string());
+        elements.sort_by_key(VolatilityCube::index_name);
         Ok(elements)
     }
 
@@ -857,12 +841,9 @@ impl PricingContext {
         market
             .constructed_elements()
             .volatility_cube(&idx)
-            .map(|element| VolatilityCube {
-                element: element.clone(),
-            })
-            .ok_or_else(|| {
-                crate::common::errors::not_found(format!("No VolatilityCube for '{idx}'"))
-            })
+            .cloned()
+            .map(VolatilityCube::from)
+            .ok_or_else(|| not_found(format!("No VolatilityCube for '{idx}'")))
     }
 
     /// Resolves all configured simulations in the active market view.
@@ -880,11 +861,10 @@ impl PricingContext {
             .constructed_elements()
             .simulations()
             .values()
-            .map(|element| Simulation {
-                element: element.clone(),
-            })
+            .cloned()
+            .map(Simulation::from)
             .collect();
-        elements.sort_by_key(|item| item.element.market_index().to_string());
+        elements.sort_by_key(Simulation::index_name);
         Ok(elements)
     }
 
@@ -898,10 +878,9 @@ impl PricingContext {
             .constructed_elements()
             .simulations()
             .get(&idx)
-            .map(|element| Simulation {
-                element: element.clone(),
-            })
-            .ok_or_else(|| crate::common::errors::not_found(format!("No Simulation for '{idx}'")))
+            .cloned()
+            .map(Simulation::from)
+            .ok_or_else(|| not_found(format!("No Simulation for '{idx}'")))
     }
 
     /// Registers (or replaces) a Python pricer for a Python trade class.
@@ -973,9 +952,7 @@ impl PricingContext {
     ) -> PyResult<HashMap<String, f64>> {
         self.require_initialized()?;
         if n_paths == 0 {
-            return Err(pyo3::exceptions::PyValueError::new_err(
-                "n_paths must be positive",
-            ));
+            return Err(PyValueError::new_err("n_paths must be positive"));
         }
         let script = script
             .extract::<ScriptedProduct>()
@@ -988,7 +965,7 @@ impl PricingContext {
     /// `requests` is a list of [`crate::common::enums::Request`] values (or their
     /// string names). Defaults to `[Request.Value]`.
     #[pyo3(signature = (trade, requests = None))]
-    pub(super) fn evaluate<'py>(
+    pub fn evaluate<'py>(
         slf: PyRef<'py, Self>,
         py: Python<'py>,
         trade: &Bound<'py, PyAny>,
@@ -997,7 +974,7 @@ impl PricingContext {
         slf.require_initialized()?;
         let requests = match requests {
             Some(objs) => extract_requests(&objs)?,
-            None => vec![quantsupport::prelude::Request::Value],
+            None => vec![Request::Value],
         };
 
         Self::evaluate_trade(slf, py, trade, &requests)
@@ -1019,7 +996,7 @@ impl PricingContext {
         let details = instruments
             .iter()
             .map(|identifier| identifier.parse())
-            .collect::<QsResult<Vec<_>>>()
+            .collect::<Result<Vec<_>>>()
             .map_err(qs_err)?;
         self.risk_snapshot(py, RiskBasis::Instruments(details))
     }
@@ -1063,7 +1040,7 @@ impl PricingContext {
         for netting_set in &netting_sets {
             let netting_set = netting_set.borrow(py);
             if sets.contains_key(netting_set.name()) {
-                return Err(crate::common::errors::invalid_value(format!(
+                return Err(invalid_value(format!(
                     "duplicate netting set name '{}'",
                     netting_set.name()
                 )));
@@ -1072,7 +1049,7 @@ impl PricingContext {
         }
 
         let mut engine =
-            XVAEngine::with_market_provider(&self.inner, &market, config.inner).map_err(qs_err)?;
+            XVAEngine::with_market_provider(&self.inner, &market, config.into()).map_err(qs_err)?;
         let (result, cs01) = if include_cs01 {
             engine.run_with_cs01(&mut sets).map_err(qs_err)?
         } else {
@@ -1089,7 +1066,7 @@ impl PricingContext {
         slf: PyRef<'py, Self>,
         py: Python<'py>,
         trade: &Bound<'py, PyAny>,
-        requests: &[QsRequest],
+        requests: &[Request],
     ) -> PyResult<Py<EvaluationResults>> {
         if let Some(pricer) = slf.python_pricers.resolve(py, trade)? {
             let context = slf.into_pyobject(py)?;
@@ -1127,9 +1104,9 @@ impl Pricer for ContextMemberPricer {
     fn evaluate(
         &self,
         trade: &Self::Item,
-        requests: &[QsRequest],
+        requests: &[Request],
         market: &impl MarketDataProvider,
-    ) -> QsResult<QsEvaluationResults> {
+    ) -> Result<evaluationresults::EvaluationResults> {
         Python::attach(|py| {
             let context = self.context.try_borrow(py)?;
             let member = trade.bind(py);
@@ -1143,11 +1120,11 @@ impl Pricer for ContextMemberPricer {
                     .and_then(|result| result.borrow(py).to_qs());
             }
             if requests.iter().any(|request| {
-                matches!(request, QsRequest::Value | QsRequest::Sensitivities)
+                matches!(request, Request::Value | Request::Sensitivities)
             }) {
                 if let Ok(position) = member.extract::<PyRef<'_, Trade>>() {
                     if position.instrument_bound(py).is_instance_of::<RateFuturesPy>() {
-                        return Err(crate::common::errors::invalid_value(
+                        return Err(invalid_value(
                             "Portfolio monetary aggregation requires currency-valued results; rate futures return quotes",
                         ));
                     }
@@ -1166,4 +1143,48 @@ impl Pricer for ContextMemberPricer {
     }
 }
 
-crate::common::representation::impl_class_repr!(PricingContext);
+impl_class_repr!(PricingContext);
+
+#[cfg(test)]
+mod tests {
+    use pyo3::PyResult;
+    use quantsupport::prelude::{
+        DayCounter, Frequency, GaussianRateModelParameters, MarketIndex, ModelConfiguration,
+        ParameterSource, Period, PricingContext as NativeContext,
+        SimulationConfiguration as NativeSimulation, TimeUnit,
+    };
+
+    use crate::market::stores::SimulationConfiguration;
+
+    use super::PricingContext;
+
+    #[test]
+    fn replacing_scenarios_preserves_the_previous_snapshot_of_model_inputs() -> PyResult<()> {
+        let model = ModelConfiguration::LGM {
+            lambda: 0.03,
+            parameter_source: ParameterSource::Fixed(GaussianRateModelParameters::new(0.01)),
+        };
+        let scenarios = NativeSimulation::new(
+            MarketIndex::ESTR,
+            model,
+            256,
+            73,
+            Period::new(6, TimeUnit::Months),
+            Frequency::Monthly,
+            DayCounter::Actual365,
+        );
+        let mut context = PricingContext::from_snapshot_context(NativeContext::new(), None);
+        context.set_simulation_configurations(vec![SimulationConfiguration::from(scenarios)])?;
+        let original = context.simulation_configurations();
+        context.set_simulation_configurations(Vec::new())?;
+        assert!(context
+            .base_context()
+            .simulation_configurations()
+            .is_empty());
+        assert_eq!(original.len(), 1);
+        let restored = NativeSimulation::from(original[0].clone());
+        assert_eq!(restored.n_paths(), 256);
+        assert_eq!(restored.seed(), 73);
+        Ok(())
+    }
+}

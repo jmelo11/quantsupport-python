@@ -89,7 +89,9 @@ def transformed_risk(context: qs.PricingContext, trade: qs.Trade) -> None:
         assert_type(
             view.evaluate(trade, [qs.Request.Sensitivities]), qs.EvaluationResults
         )
-        assert_type(view.evaluate(qs.Portfolio("BOOK", [trade])), qs.EvaluationResults)
+        portfolio = qs.Portfolio("BOOK", currency=qs.Currency.EUR)
+        portfolio.add_trade(trade)
+        assert_type(view.evaluate(portfolio), qs.EvaluationResults)
 
 
 def inspect_contract(loan: qs.Loan) -> None:

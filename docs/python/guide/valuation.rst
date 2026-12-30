@@ -51,16 +51,23 @@ Tenor parameters by product:
 
 Give either a date or a tenor for a field, not both.
 
-With ``PricingContext(anchor_fixings=True, ...)``, every index fixing strictly
-before the evaluation date must be stored. Fixings from today onward are
-projected from the curve, even if today's fixing is stored. Set
-``context.anchor_fixings = False`` to project all fixings; the curve must then
-cover those observation dates.
+With ``PricingContext(anchor_fixings=True, ...)``, the default, supply each
+interest-rate observation needed before the valuation date. For a reset
+today, the pricer uses the published rate if present and otherwise projects
+from the curve. A published zero counts. Future publications are ignored.
+
+For example, a EUR 100,000 bullet at 6% for 365 days on ACT/360 earns
+EUR 6,083.33. Once the reset is published, changing the projection curve
+cannot change that coupon. The discount curve can still change its value.
+
+For a curve-only exercise, set ``context.anchor_fixings = False``.
+The curve must then cover all observation periods, including historical
+ones. This changes how existing contracts are replayed.
 
 A floating-rate amortizing loan needs an explicit ``amortization_rate``, or it
 must be built with ``MakeLoan(...).build_using(context)``. During the build, the
-first index fixing, spread, and payoff set the principal schedule. A missing
-past fixing makes the build fail. A saved Python loan keeps this first
+first index fixing, spread, and payoff set the principal schedule. Missing
+required history stops the build. A saved Python loan keeps this first
 amortization rate, so it can be rebuilt without a context.
 
 Rates and direction
@@ -250,18 +257,35 @@ The loan cashflow report has its own layout. Scheduled receipts are leg 0,
 prepayment receipts leg 1, and recovery receipts leg 2. Do not read it like
 the generic swap cashflow table.
 
-You can specify a constant or dated annual conditional prepayment rate (CPR)
-or model the refinancing incentive. The prepayment probability for one full
-month is ``1 - (1 - cpr)**(1/12)``. For other intervals, replace ``1/12``
-with the coupon's contractual accrual fraction.
+A **conditional prepayment rate** (CPR) is the annual share of surviving
+principal that borrowers repay early. The interval probability for one
+full month is ``1 - (1 - cpr)**(1/12)``. For other intervals the exponent
+is the coupon's contractual accrual fraction. Interest accrues on opening
+principal. The borrower then pays the scheduled principal and prepays a
+fraction of the remainder. For EUR 100,000 outstanding, EUR 20,000 due
+and a 19% CPR over six months, prepayment is EUR 8,000 and EUR 72,000 remains.
 
-The refinancing model needs ``refinancing_benchmark_index`` in the
-context's ``PricerConfiguration.loan(...)``. The benchmark is an index rate;
-it does not include the spreads or fees of a replacement loan.
+Choose a rule from :py:class:`~quantsupport.instruments.PrepaymentModelConfiguration`.
+
+* ``constant_annual_cpr(0.19)`` uses 19% each year.
+* ``dated_annual_cpr(points)`` selects the latest annual rate effective at
+  the start of the interval. CPR is zero before the first point. Supply
+  a nonempty sequence of distinct dates in increasing order.
+* ``refinancing_incentive(0.04, 2.0, 0.15)`` starts at 4% and adds twice
+  the positive difference between the loan coupon and the benchmark,
+  up to 15%. Select ``refinancing_benchmark_index`` in the context's
+  ``PricerConfiguration.loan(...)``. The benchmark is the index rate
+  before any replacement loan spreads or fees.
+
+Rates must be finite decimal fractions in ``[0, 1]``. The refinancing
+multiplier must be finite and nonnegative and the cap must cover the
+base rate. Invalid assumptions raise ``QuantSupportValueError`` during
+construction or dictionary import.
 
 Payment frequency, reset frequency, fixing lag, and observation tenor are
-separate contract inputs. ``coupon_fixing_requests()`` lists the past fixings
-the loan needs. You must supply them; they are not projected.
+separate contract inputs. ``coupon_fixing_requests()`` lists all contractual
+resets, including future dates. The active valuation cut determines which
+observations the pricer requests from the fixing store.
 
 ``Request.FairRate(index)`` solves for the rate or spread of one coupon
 segment and returns it in ``fair_rate``:
@@ -445,7 +469,8 @@ need a callable-bond model.
        notional=1_000_000, rate=0.04, currency="USD", discount_index="SOFR",
        day_counter="Actual360", compounding="Simple",
    )
-   accrual_portfolio = qs.Portfolio("ACCRUAL", [qs.Trade(accrual_deposit, reference)])
+   accrual_portfolio = qs.Portfolio("ACCRUAL", currency="USD")
+   accrual_portfolio.add_trade(qs.Trade(accrual_deposit, reference))
    with context:
        earned = context.evaluate(
            accrual_portfolio,

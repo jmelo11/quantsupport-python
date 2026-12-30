@@ -268,6 +268,23 @@ On Windows, activate the environment with `.venv\Scripts\Activate.ps1`.
 Use this same interpreter in Jupyter. An older installed wheel may be missing
 classes that exist in your checkout.
 
+### Reuse the bindings in another native extension
+
+The `quantsupport-py` package also builds a Rust library. Give this Cargo
+dependency an alias such as `qs_py` to distinguish it from the Rust pricing
+crate `quantsupport`. Pin the same pricing revision in both dependencies.
+
+In your PyO3 module initializer, call `qs_py::register_classes(module)?`,
+add your own classes and call `qs_py::initialize_errors(module, "my_package")?`
+with the public Python import name. Export the classes from that package.
+This keeps one set of native types, one exception hierarchy and one active
+pricing context inside the extension. A separate installation of the
+`quantsupport` wheel owns its own native types and context.
+
+A product-specific portfolio can extend `qs_py::portfolio::Portfolio`. Call
+its constructor with the identifier, initial trades and optional currency.
+The inherited `add_trade` method and the pricing context read the same positions.
+
 ### Run the tests and example notebooks
 
 The [examples guide](examples/README.md) explains environment setup and

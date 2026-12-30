@@ -5,14 +5,14 @@ use crate::{
         extract_business_day_convention, extract_calendar, extract_currency, extract_date,
         extract_date_generation_rule, extract_day_counter, extract_frequency, from_py, qs_err,
     },
-    instruments::coupons::CouponDefinition,
+    instruments::coupons::{coupon_specification, coupon_to_python, extract_coupons},
     pricing::extension::{Instrument, Trade},
 };
 use pyo3::prelude::*;
 use quantsupport::prelude::{
-    BusinessDayConvention, Calendar, CallScheduleEntry as QsCallScheduleEntry, Currency, Date,
-    DateGenerationRule, DayCounter, Frequency, MakeInstrument, MakeSteppedCouponBond, Recorded,
-    SteppedCouponBondTrade,
+    BusinessDayConvention, Calendar, CallScheduleEntry as QsCallScheduleEntry, CashflowType,
+    Currency, Date, DateGenerationRule, DayCounter, Frequency, MakeInstrument,
+    MakeSteppedCouponBond, Recorded, SteppedCouponBondTrade,
 };
 
 /// One dated issuer call in a callable bond's schedule.
@@ -24,7 +24,13 @@ use quantsupport::prelude::{
 )]
 #[derive(Clone)]
 pub struct CallScheduleEntry {
-    pub inner: QsCallScheduleEntry,
+    inner: QsCallScheduleEntry,
+}
+
+impl From<QsCallScheduleEntry> for CallScheduleEntry {
+    fn from(inner: QsCallScheduleEntry) -> Self {
+        Self { inner }
+    }
 }
 
 #[pymethods]
@@ -80,17 +86,13 @@ impl CallScheduleEntry {
     /// Inclusive first exercise date.
     #[getter]
     fn start_date(&self) -> crate::time::Date {
-        crate::time::Date {
-            inner: self.inner.date(),
-        }
+        crate::time::Date::from(self.inner.date())
     }
 
     /// Inclusive final exercise date.
     #[getter]
     fn end_date(&self) -> crate::time::Date {
-        crate::time::Date {
-            inner: self.inner.end_date(),
-        }
+        crate::time::Date::from(self.inner.end_date())
     }
 
     /// Whether a date is inside the inclusive exercise window.
@@ -109,24 +111,24 @@ impl CallScheduleEntry {
 #[pyclass(module = "quantsupport", name = "SteppedCouponBond", extends = Instrument, from_py_object, subclass, dict, unsendable)]
 #[derive(Clone)]
 pub struct SteppedCouponBond {
-    pub identifier: String,
-    pub start_date: Date,
-    pub maturity_date: Date,
-    pub notional: f64,
-    pub units: f64,
-    pub currency: Currency,
-    pub payment_frequency: Frequency,
-    pub coupon_day_counter: DayCounter,
-    pub coupons: Vec<CouponDefinition>,
-    pub notional_percentages: Vec<f64>,
-    pub call_schedule: Vec<CallScheduleEntry>,
-    pub calendar: Option<Calendar>,
-    pub business_day_convention: Option<BusinessDayConvention>,
-    pub date_generation_rule: Option<DateGenerationRule>,
-    pub end_of_month: Option<bool>,
-    pub first_coupon_date: Option<Date>,
-    pub next_to_last_coupon_date: Option<Date>,
-    pub termination_date_convention: Option<BusinessDayConvention>,
+    identifier: String,
+    start_date: Date,
+    maturity_date: Date,
+    notional: f64,
+    units: f64,
+    currency: Currency,
+    payment_frequency: Frequency,
+    coupon_day_counter: DayCounter,
+    coupons: Vec<CashflowType<f64>>,
+    notional_percentages: Vec<f64>,
+    call_schedule: Vec<CallScheduleEntry>,
+    calendar: Option<Calendar>,
+    business_day_convention: Option<BusinessDayConvention>,
+    date_generation_rule: Option<DateGenerationRule>,
+    end_of_month: Option<bool>,
+    first_coupon_date: Option<Date>,
+    next_to_last_coupon_date: Option<Date>,
+    termination_date_convention: Option<BusinessDayConvention>,
 }
 
 impl SteppedCouponBond {
@@ -144,7 +146,7 @@ impl SteppedCouponBond {
             .with_coupons(
                 self.coupons
                     .iter()
-                    .map(|coupon| coupon.inner.clone().into())
+                    .map(|coupon| coupon.clone().into())
                     .collect(),
             )
             .with_notional_percentages(self.notional_percentages.clone())
@@ -232,7 +234,7 @@ impl SteppedCouponBond {
         next_to_last_coupon_date: Option<&Bound<'_, PyAny>>,
         termination_date_convention: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<PyClassInitializer<Self>> {
-        let coupons = CouponDefinition::list_from_py(coupons, "SteppedCouponBond.coupons")?;
+        let coupons = extract_coupons(coupons, "SteppedCouponBond.coupons")?;
         if coupons.is_empty() {
             return Err(pyo3::exceptions::PyValueError::new_err(
                 "coupons cannot be empty",
@@ -298,7 +300,7 @@ impl SteppedCouponBond {
             "currency": self.currency,
             "payment_frequency": self.payment_frequency,
             "coupon_day_counter": self.coupon_day_counter,
-            "coupons": self.coupons.iter().map(CouponDefinition::specification).collect::<PyResult<Vec<_>>>()?,
+            "coupons": self.coupons.iter().map(coupon_specification).collect::<PyResult<Vec<_>>>()?,
             "notional_percentages": self.notional_percentages,
             "call_schedule": self.call_schedule.iter().map(|call| call.inner).collect::<Vec<_>>(),
             "calendar": self.calendar,
@@ -319,21 +321,21 @@ impl SteppedCouponBond {
 }
 
 contract_getters! { SteppedCouponBond, this, py;
-    start_date: crate::time::Date => crate::time::Date { inner: this.start_date };
-    maturity_date: crate::time::Date => crate::time::Date { inner: this.maturity_date };
+    start_date: crate::time::Date => crate::time::Date::from(this.start_date);
+    maturity_date: crate::time::Date => crate::time::Date::from(this.maturity_date);
     notional: f64 => this.notional;
     units: f64 => this.units;
     currency: crate::common::enums::Currency => this.currency.into();
     payment_frequency: crate::common::enums::Frequency => this.payment_frequency.into();
     coupon_day_counter: crate::common::enums::DayCounter => this.coupon_day_counter.into();
-    coupons: PyResult<Vec<Py<PyAny>>> => this.coupons.iter().map(|coupon| coupon.to_python(py)).collect();
+    coupons: PyResult<Vec<Py<PyAny>>> => this.coupons.iter().map(|coupon| coupon_to_python(coupon, py)).collect();
     notional_percentages: Vec<f64> => this.notional_percentages.clone();
     call_schedule: Vec<CallScheduleEntry> => this.call_schedule.clone();
-    calendar: Option<crate::time::Calendar> => this.calendar.clone().map(|value| crate::time::Calendar { inner: value.clone() });
+    calendar: Option<crate::time::Calendar> => this.calendar.clone().map(crate::time::Calendar::from);
     business_day_convention: Option<crate::common::enums::BusinessDayConvention> => this.business_day_convention.map(|value| value.into());
     date_generation_rule: Option<crate::common::enums::DateGenerationRule> => this.date_generation_rule.map(|value| value.into());
     end_of_month: Option<bool> => this.end_of_month;
-    first_coupon_date: Option<crate::time::Date> => this.first_coupon_date.map(|value| crate::time::Date { inner: value });
-    next_to_last_coupon_date: Option<crate::time::Date> => this.next_to_last_coupon_date.map(|value| crate::time::Date { inner: value });
+    first_coupon_date: Option<crate::time::Date> => this.first_coupon_date.map(crate::time::Date::from);
+    next_to_last_coupon_date: Option<crate::time::Date> => this.next_to_last_coupon_date.map(crate::time::Date::from);
     termination_date_convention: Option<crate::common::enums::BusinessDayConvention> => this.termination_date_convention.map(|value| value.into());
 }

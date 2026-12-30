@@ -206,8 +206,8 @@ class MarketSnapshotStore:
         fixed_income_policy : FixedIncomeDiscountPolicy or None, optional
             Explicit policy for the new context; otherwise uses its base curve.
         anchor_fixings : bool, optional
-            True requires stored past index fixings; False projects all dates.
-            Today and future project in either case. Defaults to True.
+            True requires past fixings and uses today's publication when present.
+            False projects all rates. Future publications are always ignored.
 
         Notes
         -----

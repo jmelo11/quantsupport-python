@@ -140,6 +140,26 @@ pub struct Trade {
 }
 
 impl Trade {
+    pub fn signed(
+        instrument: Py<PyAny>,
+        trade_date: QsDate,
+        side: Side,
+        notional: Option<f64>,
+    ) -> Self {
+        Self {
+            instrument,
+            trade_date,
+            side,
+            notional,
+            domestic_notional: None,
+            foreign_notional: None,
+            num_contracts: 1.0,
+            pricing_anchor: None,
+            settlement_date: None,
+            spread_day_counter: None,
+        }
+    }
+
     pub fn with_instrument(&self, instrument: Py<PyAny>) -> Self {
         Self {
             instrument,
@@ -265,14 +285,11 @@ impl Trade {
             }
             Ok(())
         })?;
+        let side = side
+            .map(extract_side)
+            .transpose()?
+            .unwrap_or(Side::LongReceive);
         Ok(Self {
-            instrument,
-            trade_date,
-            side: side
-                .map(extract_side)
-                .transpose()?
-                .unwrap_or(Side::LongReceive),
-            notional,
             domestic_notional,
             foreign_notional,
             num_contracts,
@@ -281,6 +298,7 @@ impl Trade {
                 .transpose()?,
             settlement_date: settlement_date.map(extract_date).transpose()?,
             spread_day_counter: spread_day_counter.map(extract_day_counter).transpose()?,
+            ..Self::signed(instrument, trade_date, side, notional)
         })
     }
 
@@ -323,9 +341,7 @@ impl Trade {
     /// Execution date.
     #[getter(trade_date)]
     fn trade_date_py(&self) -> Date {
-        Date {
-            inner: self.trade_date,
-        }
+        Date::from(self.trade_date)
     }
 
     /// Pay/receive direction.
@@ -352,7 +368,7 @@ impl Trade {
 
     #[getter(settlement_date)]
     fn settlement_date_py(&self) -> Option<Date> {
-        self.settlement_date.map(|inner| Date { inner })
+        self.settlement_date.map(Date::from)
     }
 
     #[getter(spread_day_counter)]
@@ -640,4 +656,4 @@ impl Evaluator {
     }
 }
 
-crate::common::representation::impl_class_repr!(Pricer, MarketDataProvider);
+impl_class_repr!(Pricer, MarketDataProvider);

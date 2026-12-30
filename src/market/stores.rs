@@ -53,7 +53,19 @@ macro_rules! config_wrapper {
         #[pyclass(module = "quantsupport", name = $pyname, from_py_object)]
         #[derive(Clone)]
         pub struct $name {
-            pub inner: $inner,
+            inner: $inner,
+        }
+
+        impl From<$inner> for $name {
+            fn from(inner: $inner) -> Self {
+                Self { inner }
+            }
+        }
+
+        impl From<$name> for $inner {
+            fn from(value: $name) -> Self {
+                value.inner
+            }
         }
 
         #[pymethods]
@@ -246,7 +258,19 @@ config_wrapper!(
 #[pyclass(module = "quantsupport", name = "QuoteStore", from_py_object)]
 #[derive(Clone)]
 pub struct QuoteStore {
-    pub inner: QsQuoteStore,
+    inner: QsQuoteStore,
+}
+
+impl From<QsQuoteStore> for QuoteStore {
+    fn from(inner: QsQuoteStore) -> Self {
+        Self { inner }
+    }
+}
+
+impl From<QuoteStore> for QsQuoteStore {
+    fn from(value: QuoteStore) -> Self {
+        value.inner
+    }
 }
 
 #[pymethods]
@@ -263,9 +287,7 @@ impl QuoteStore {
     /// Reference date.
     #[getter]
     fn reference_date(&self) -> crate::time::Date {
-        crate::time::Date {
-            inner: self.inner.reference_date(),
-        }
+        crate::time::Date::from(self.inner.reference_date())
     }
 
     /// Sorted quote identifiers.
@@ -351,7 +373,19 @@ impl QuoteStore {
 #[pyclass(module = "quantsupport", name = "FixingStore", from_py_object)]
 #[derive(Clone)]
 pub struct FixingStore {
-    pub inner: QsFixingStore,
+    inner: QsFixingStore,
+}
+
+impl From<QsFixingStore> for FixingStore {
+    fn from(inner: QsFixingStore) -> Self {
+        Self { inner }
+    }
+}
+
+impl From<FixingStore> for QsFixingStore {
+    fn from(value: FixingStore) -> Self {
+        value.inner
+    }
 }
 
 #[pymethods]
@@ -431,7 +465,19 @@ impl FixingStore {
 #[pyclass(module = "quantsupport", name = "FxStore", from_py_object)]
 #[derive(Clone, Default)]
 pub struct FxStore {
-    pub inner: FXStore,
+    inner: FXStore,
+}
+
+impl From<FXStore> for FxStore {
+    fn from(inner: FXStore) -> Self {
+        Self { inner }
+    }
+}
+
+impl From<FxStore> for FXStore {
+    fn from(value: FxStore) -> Self {
+        value.inner
+    }
 }
 
 #[pymethods]
@@ -479,7 +525,7 @@ impl FxStore {
     }
 }
 
-crate::common::representation::impl_dict_protocol!(
+impl_dict_protocol!(
     CurveConfiguration,
     CreditCurveConfiguration,
     VolatilitySurfaceConfiguration,

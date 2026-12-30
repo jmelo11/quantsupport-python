@@ -19,19 +19,19 @@ use quantsupport::prelude::{
 #[pyclass(module = "quantsupport", name = "Swap", extends = Instrument, from_py_object, subclass, dict, unsendable)]
 #[derive(Clone)]
 pub struct Swap {
-    pub identifier: String,
-    pub start_date: Date,
-    pub maturity_date: Date,
-    pub notional: f64,
-    pub fixed_rate: f64,
-    pub spread: Option<f64>,
-    pub currency: Currency,
-    pub market_index: MarketIndex,
-    pub day_counter: DayCounter,
-    pub compounding: Compounding,
-    pub rate_frequency: Frequency,
-    pub fixed_leg_frequency: Frequency,
-    pub floating_leg_frequency: Frequency,
+    identifier: String,
+    start_date: Date,
+    maturity_date: Date,
+    notional: f64,
+    fixed_rate: f64,
+    spread: Option<f64>,
+    currency: Currency,
+    market_index: MarketIndex,
+    day_counter: DayCounter,
+    compounding: Compounding,
+    rate_frequency: Frequency,
+    fixed_leg_frequency: Frequency,
+    floating_leg_frequency: Frequency,
 }
 
 macro_rules! build_swap_instrument {
@@ -159,16 +159,12 @@ impl Swap {
 
     #[getter(start_date)]
     fn start_date_py(&self) -> crate::time::Date {
-        crate::time::Date {
-            inner: self.start_date,
-        }
+        crate::time::Date::from(self.start_date)
     }
 
     #[getter(maturity_date)]
     fn maturity_date_py(&self) -> crate::time::Date {
-        crate::time::Date {
-            inner: self.maturity_date,
-        }
+        crate::time::Date::from(self.maturity_date)
     }
 
     #[getter(notional)]
@@ -188,9 +184,7 @@ impl Swap {
 
     #[getter(market_index)]
     fn market_index_py(&self) -> crate::common::enums::MarketIndex {
-        crate::common::enums::MarketIndex {
-            inner: self.market_index.clone(),
-        }
+        crate::common::enums::MarketIndex::from(self.market_index.clone())
     }
 }
 
@@ -233,17 +227,17 @@ impl Swap {
 #[pyclass(module = "quantsupport", name = "BasisSwap", extends = Instrument, from_py_object, subclass, dict, unsendable)]
 #[derive(Clone)]
 pub struct BasisSwap {
-    pub identifier: String,
-    pub start_date: Date,
-    pub maturity_date: Date,
-    pub notional: f64,
-    pub currency: Currency,
-    pub pay_market_index: MarketIndex,
-    pub receive_market_index: MarketIndex,
-    pub pay_spread: Option<f64>,
-    pub receive_spread: Option<f64>,
-    pub pay_leg_frequency: Frequency,
-    pub receive_leg_frequency: Frequency,
+    identifier: String,
+    start_date: Date,
+    maturity_date: Date,
+    notional: f64,
+    currency: Currency,
+    pay_market_index: MarketIndex,
+    receive_market_index: MarketIndex,
+    pay_spread: Option<f64>,
+    receive_spread: Option<f64>,
+    pay_leg_frequency: Frequency,
+    receive_leg_frequency: Frequency,
 }
 
 macro_rules! build_basis_swap_instrument {
@@ -353,12 +347,12 @@ impl BasisSwap {
 }
 
 contract_getters! { BasisSwap, this, py;
-    start_date: crate::time::Date => crate::time::Date { inner: this.start_date };
-    maturity_date: crate::time::Date => crate::time::Date { inner: this.maturity_date };
+    start_date: crate::time::Date => crate::time::Date::from(this.start_date);
+    maturity_date: crate::time::Date => crate::time::Date::from(this.maturity_date);
     notional: f64 => this.notional;
     currency: crate::common::enums::Currency => this.currency.into();
-    pay_market_index: crate::common::enums::MarketIndex => crate::common::enums::MarketIndex { inner: this.pay_market_index.clone() };
-    receive_market_index: crate::common::enums::MarketIndex => crate::common::enums::MarketIndex { inner: this.receive_market_index.clone() };
+    pay_market_index: crate::common::enums::MarketIndex => crate::common::enums::MarketIndex::from(this.pay_market_index.clone());
+    receive_market_index: crate::common::enums::MarketIndex => crate::common::enums::MarketIndex::from(this.receive_market_index.clone());
     pay_spread: Option<f64> => this.pay_spread;
     receive_spread: Option<f64> => this.receive_spread;
     pay_leg_frequency: crate::common::enums::Frequency => this.pay_leg_frequency.into();
@@ -393,12 +387,12 @@ impl BasisSwap {
 #[pyclass(module = "quantsupport", name = "RateFutures", extends = Instrument, from_py_object, subclass, dict, unsendable)]
 #[derive(Clone)]
 pub struct RateFuturesPy {
-    pub identifier: String,
-    pub market_index: MarketIndex,
-    pub start_date: Date,
-    pub end_date: Date,
-    pub futures_price: f64,
-    pub contract_size: Option<f64>,
+    identifier: String,
+    market_index: MarketIndex,
+    start_date: Date,
+    end_date: Date,
+    futures_price: f64,
+    contract_size: Option<f64>,
 }
 
 impl RateFuturesPy {
@@ -462,9 +456,9 @@ impl RateFuturesPy {
 }
 
 contract_getters! { RateFuturesPy, this, py;
-    market_index: crate::common::enums::MarketIndex => crate::common::enums::MarketIndex { inner: this.market_index.clone() };
-    start_date: crate::time::Date => crate::time::Date { inner: this.start_date };
-    end_date: crate::time::Date => crate::time::Date { inner: this.end_date };
+    market_index: crate::common::enums::MarketIndex => crate::common::enums::MarketIndex::from(this.market_index.clone());
+    start_date: crate::time::Date => crate::time::Date::from(this.start_date);
+    end_date: crate::time::Date => crate::time::Date::from(this.end_date);
     futures_price: f64 => this.futures_price;
     contract_size: Option<f64> => this.contract_size;
 }

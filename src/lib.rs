@@ -1,23 +1,41 @@
 //! Python bindings for the quantsupport derivative pricing library.
 
-mod common;
-mod instruments;
-mod market;
-mod pricing;
-mod time;
+#[macro_use]
+pub mod common;
+pub mod instruments;
+pub mod market;
+pub mod portfolio;
+pub mod pricing;
+pub mod time;
 mod xva;
 
-use pyo3::prelude::*;
+use pyo3::{
+    create_exception,
+    exceptions::PyException,
+    pymodule,
+    types::{PyAnyMethods, PyDictMethods, PyModule, PyModuleMethods, PyType},
+    Bound, PyResult,
+};
 
-pyo3::create_exception!(
+create_exception!(
     quantsupport,
     QuantSupportError,
-    pyo3::exceptions::PyException,
+    PyException,
     "Raised when a quantsupport operation fails."
 );
 
 #[pymodule]
 fn quantsupport(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    register_classes(m)?;
+    initialize_errors(m, "quantsupport")
+}
+
+/// Register the pricing classes and their instrument makers in an extension.
+///
+/// A downstream extension can register its own types next, then call
+/// [`initialize_errors`] once. Keeping the classes in one native extension
+/// gives every instrument and context the same Python type identity.
+pub fn register_classes(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // Enums
     m.add_class::<common::enums::Level>()?;
     m.add_class::<common::enums::Interpolator>()?;
@@ -122,21 +140,47 @@ fn quantsupport(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<instruments::scripting::ScriptedProduct>()?;
     // Results
     m.add_class::<pricing::results::EvaluationResults>()?;
-    m.add_class::<pricing::portfolio::Portfolio>()?;
+    m.add_class::<portfolio::Portfolio>()?;
     // XVA
     m.add_class::<xva::XvaConfig>()?;
     m.add_class::<xva::CsaTerms>()?;
     m.add_class::<xva::NettingSet>()?;
     m.add_class::<xva::XvaResult>()?;
     m.add_class::<xva::ExposureProfile>()?;
-    instruments::makers::register(m)?;
-    common::errors::initialize(m)?;
-    Ok(())
+    instruments::makers::register(m)
+}
+
+/// Complete a native extension after adding all product and pricing classes.
+///
+/// `public_module` is the package from which users import the classes. The
+/// module defines the shared exception hierarchy and is used in tracebacks.
+/// Call once per extension, before exporting classes to its Python facade.
+pub fn initialize_errors(module: &Bound<'_, PyModule>, public_module: &str) -> PyResult<()> {
+    if public_module != "quantsupport" {
+        for (_, value) in module.dict().iter() {
+            if let Ok(class) = value.cast::<PyType>() {
+                if class.getattr("__module__")?.eq("quantsupport")? {
+                    class.setattr("__module__", public_module)?;
+                }
+            }
+        }
+        module
+            .py()
+            .get_type::<QuantSupportError>()
+            .setattr("__module__", public_module)?;
+    }
+    common::errors::initialize(module)
 }
 
 #[cfg(test)]
 mod tests {
-    use pyo3::{prelude::*, sync::PyOnceLock, types::PyDict};
+    use pyo3::{
+        sync::PyOnceLock,
+        types::{PyAnyMethods, PyDict, PyDictMethods, PyModule},
+        PyResult, Python,
+    };
+
+    use super::quantsupport;
 
     fn run_python_contracts(test_cases: &[&str]) -> PyResult<()> {
         // Cargo runs both suites in the same interpreter, possibly on different threads.
@@ -145,7 +189,7 @@ mod tests {
         Python::attach(|py| {
             BINDINGS.get_or_try_init(py, || {
                 let module = PyModule::new(py, "quantsupport")?;
-                super::quantsupport(&module)?;
+                quantsupport(&module)?;
                 py.import("sys")?
                     .getattr("modules")?
                     .set_item("quantsupport", module)

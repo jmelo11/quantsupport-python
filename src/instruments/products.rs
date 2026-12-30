@@ -78,7 +78,7 @@ product_dict_constructors!(
     RateFuturesPy,
 );
 
-crate::common::representation::impl_dict_protocol!(
+impl_dict_protocol!(
     Swap,
     CrossCurrencySwap,
     BasisSwap,

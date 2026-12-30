@@ -1,10 +1,7 @@
 //! Temporary shocks applied to the innermost active Python pricing context.
 use std::cell::RefCell;
 
-use pyo3::{
-    exceptions::{PyRuntimeError, PyValueError},
-    prelude::*,
-};
+use pyo3::{exceptions::PyRuntimeError, prelude::*};
 use quantsupport::{
     core::marketdatahandling::marketview::{MarketCache, MarketView},
     prelude::{PricingContext as QsPricingContext, Scenario as QsScenario, Shock as QsShock},
@@ -33,13 +30,11 @@ pub struct Shock {
     inner: QsShock,
 }
 
-impl Shock {
-    fn validated(inner: QsShock) -> PyResult<Self> {
-        if inner.target().is_empty() || !inner.value().is_finite() {
-            return Err(PyValueError::new_err(
-                "Market shocks require a nonempty target and a finite value",
-            ));
-        }
+impl TryFrom<QsShock> for Shock {
+    type Error = PyErr;
+
+    fn try_from(inner: QsShock) -> PyResult<Self> {
+        inner.validate_parameters().map_err(qs_err)?;
         Ok(Self { inner })
     }
 }
@@ -49,13 +44,13 @@ impl Shock {
     #[new]
     #[pyo3(signature = (target, value, shock_type))]
     fn new(target: String, value: f64, shock_type: ScenarioType) -> PyResult<Self> {
-        Self::validated(QsShock::new(target, value, shock_type.into()))
+        QsShock::new(target, value, shock_type.into()).try_into()
     }
 
     /// Select only this complete quote identifier, ignoring ASCII case.
     #[staticmethod]
     fn exact(identifier: String, value: f64, shock_type: ScenarioType) -> PyResult<Self> {
-        Self::validated(QsShock::exact(identifier, value, shock_type.into()))
+        QsShock::exact(identifier, value, shock_type.into()).try_into()
     }
 
     /// Whether this shock requires a complete identifier match.
@@ -146,7 +141,7 @@ pub fn exit_context(context: &Bound<'_, PricingContext>) -> PyResult<(bool, bool
 }
 
 /// Returns the innermost pricing context entered on the current thread.
-pub(crate) fn active_context(py: Python<'_>) -> PyResult<Py<PricingContext>> {
+pub fn active_context(py: Python<'_>) -> PyResult<Py<PricingContext>> {
     ACTIVE_CONTEXTS.with(|contexts| {
         contexts
             .borrow()
@@ -291,4 +286,4 @@ impl Scenario {
     }
 }
 
-crate::common::representation::impl_class_repr!(Scenario);
+impl_class_repr!(Scenario);

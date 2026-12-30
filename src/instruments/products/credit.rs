@@ -18,16 +18,16 @@ use crate::{
 #[pyclass(module = "quantsupport", name = "CreditDefaultSwap", extends = Instrument, from_py_object, subclass, dict, unsendable)]
 #[derive(Clone)]
 pub struct CreditDefaultSwapPy {
-    pub identifier: String,
-    pub credit_index: MarketIndex,
-    pub discount_index: MarketIndex,
-    pub currency: Currency,
-    pub start_date: Date,
-    pub maturity_date: Date,
-    pub spread: f64,
-    pub recovery: f64,
-    pub premium_frequency: Frequency,
-    pub day_counter: DayCounter,
+    identifier: String,
+    credit_index: MarketIndex,
+    discount_index: MarketIndex,
+    currency: Currency,
+    start_date: Date,
+    maturity_date: Date,
+    spread: f64,
+    recovery: f64,
+    premium_frequency: Frequency,
+    day_counter: DayCounter,
 }
 
 impl CreditDefaultSwapPy {
@@ -119,11 +119,11 @@ impl CreditDefaultSwapPy {
 }
 
 contract_getters! { CreditDefaultSwapPy, this, py;
-    credit_index: crate::common::enums::MarketIndex => crate::common::enums::MarketIndex { inner: this.credit_index.clone() };
-    discount_index: crate::common::enums::MarketIndex => crate::common::enums::MarketIndex { inner: this.discount_index.clone() };
+    credit_index: crate::common::enums::MarketIndex => crate::common::enums::MarketIndex::from(this.credit_index.clone());
+    discount_index: crate::common::enums::MarketIndex => crate::common::enums::MarketIndex::from(this.discount_index.clone());
     currency: crate::common::enums::Currency => this.currency.into();
-    start_date: crate::time::Date => crate::time::Date { inner: this.start_date };
-    maturity_date: crate::time::Date => crate::time::Date { inner: this.maturity_date };
+    start_date: crate::time::Date => crate::time::Date::from(this.start_date);
+    maturity_date: crate::time::Date => crate::time::Date::from(this.maturity_date);
     spread: f64 => this.spread;
     recovery: f64 => this.recovery;
     premium_frequency: crate::common::enums::Frequency => this.premium_frequency.into();

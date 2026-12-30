@@ -8,7 +8,7 @@ use quantsupport::time::{
     schedule::{MakeSchedule, Schedule as QsSchedule},
 };
 
-use super::{calendar_date, Calendar, Date, Period};
+use super::{calendar::calendar_date, Calendar, Date, Period};
 use crate::common::{
     conversion::{extract_period, qs_err},
     enums::{BusinessDayConvention, DateGenerationRule, Frequency},
@@ -95,7 +95,7 @@ impl Schedule {
             .with_rule(rule.into())
             .end_of_month(end_of_month);
         if let Some(calendar) = calendar {
-            builder = builder.with_calendar(calendar.inner);
+            builder = builder.with_calendar(calendar.into());
         }
         if let Some(value) = convention {
             builder = builder.with_convention(value.into());
@@ -130,7 +130,7 @@ impl Schedule {
         self.inner
             .dates()
             .iter()
-            .map(|&inner| Date { inner })
+            .map(|&inner| Date::from(inner))
             .collect()
     }
 
@@ -143,17 +143,13 @@ impl Schedule {
     /// Effective tenor; zero schedules normalize to zero years.
     #[getter]
     fn tenor(&self) -> Period {
-        Period {
-            inner: self.inner.tenor(),
-        }
+        Period::from(self.inner.tenor())
     }
 
     /// An independent copy of the adjustment calendar, including overrides.
     #[getter]
     fn calendar(&self) -> Calendar {
-        Calendar {
-            inner: self.inner.calendar().clone(),
-        }
+        Calendar::from(self.inner.calendar().clone())
     }
 
     /// Convention used for the effective and intermediate dates.
@@ -183,17 +179,14 @@ impl Schedule {
     /// Explicit first stub anchor, or None when unspecified.
     #[getter]
     fn first_date(&self) -> Option<Date> {
-        (self.inner.first_date() != QsDate::empty()).then(|| Date {
-            inner: self.inner.first_date(),
-        })
+        (self.inner.first_date() != QsDate::empty()).then(|| Date::from(self.inner.first_date()))
     }
 
     /// Explicit final stub anchor, or None when unspecified.
     #[getter]
     fn next_to_last_date(&self) -> Option<Date> {
-        (self.inner.next_to_last_date() != QsDate::empty()).then(|| Date {
-            inner: self.inner.next_to_last_date(),
-        })
+        (self.inner.next_to_last_date() != QsDate::empty())
+            .then(|| Date::from(self.inner.next_to_last_date()))
     }
 
     /// Number of generated dates, including both endpoints.
@@ -208,7 +201,7 @@ impl Schedule {
         usize::try_from(index)
             .ok()
             .and_then(|index| self.inner.dates().get(index))
-            .map(|&inner| Date { inner })
+            .map(|&inner| Date::from(inner))
             .ok_or_else(|| PyIndexError::new_err("schedule index out of range"))
     }
 
@@ -260,4 +253,4 @@ mod tests {
     }
 }
 
-crate::common::representation::impl_class_repr!(Schedule);
+impl_class_repr!(Schedule);

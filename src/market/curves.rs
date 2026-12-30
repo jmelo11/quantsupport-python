@@ -42,11 +42,17 @@ fn rate_definition(
 )]
 #[derive(Clone)]
 pub struct ZeroRateTermStructure {
-    pub inner: QsZeroCurve,
+    inner: QsZeroCurve,
+}
+
+impl From<QsZeroCurve> for ZeroRateTermStructure {
+    fn from(inner: QsZeroCurve) -> Self {
+        Self { inner }
+    }
 }
 
 impl ZeroRateTermStructure {
-    fn curve(&self) -> &QsZeroCurve {
+    pub fn curve(&self) -> &QsZeroCurve {
         &self.inner
     }
 }
@@ -101,11 +107,11 @@ impl ZeroRateTermStructure {
 )]
 #[derive(Clone)]
 pub struct TenorBasedZeroRateTermStructure {
-    pub inner: QsTenorCurve,
+    inner: QsTenorCurve,
 }
 
 impl TenorBasedZeroRateTermStructure {
-    fn curve(&self) -> &QsZeroCurve {
+    pub fn curve(&self) -> &QsZeroCurve {
         self.inner.curve()
     }
 }
@@ -149,7 +155,7 @@ impl TenorBasedZeroRateTermStructure {
         self.inner
             .tenors()
             .iter()
-            .map(|tenor| crate::time::Period { inner: *tenor })
+            .map(|tenor| crate::time::Period::from(*tenor))
             .collect()
     }
 }
@@ -160,9 +166,7 @@ macro_rules! curve_methods {
         impl $name {
             #[getter]
             fn reference_date(&self) -> crate::time::Date {
-                crate::time::Date {
-                    inner: self.curve().reference_date(),
-                }
+                crate::time::Date::from(self.curve().reference_date())
             }
 
             #[getter]
@@ -170,7 +174,7 @@ macro_rules! curve_methods {
                 self.curve()
                     .dates()
                     .iter()
-                    .map(|date| crate::time::Date { inner: *date })
+                    .map(|date| crate::time::Date::from(*date))
                     .collect()
             }
 
@@ -274,7 +278,4 @@ pub fn extract_zero_curve(obj: &Bound<'_, PyAny>) -> PyResult<QsZeroCurve> {
     from_py(obj, "zero-rate curve")
 }
 
-crate::common::representation::impl_dict_protocol!(
-    ZeroRateTermStructure,
-    TenorBasedZeroRateTermStructure
-);
+impl_dict_protocol!(ZeroRateTermStructure, TenorBasedZeroRateTermStructure);

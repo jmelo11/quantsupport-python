@@ -18,7 +18,19 @@ use crate::time::Date;
 /// A discount curve constructed by the pricing context.
 #[pyclass(module = "quantsupport", name = "DiscountCurve", unsendable)]
 pub struct DiscountCurve {
-    pub element: DiscountCurveElement,
+    element: DiscountCurveElement,
+}
+
+impl From<DiscountCurveElement> for DiscountCurve {
+    fn from(element: DiscountCurveElement) -> Self {
+        Self { element }
+    }
+}
+
+impl DiscountCurve {
+    pub fn index_name(&self) -> String {
+        self.element.market_index().to_string()
+    }
 }
 
 #[pymethods]
@@ -26,17 +38,13 @@ impl DiscountCurve {
     /// Market index the curve discounts.
     #[getter]
     fn market_index(&self) -> MarketIndex {
-        MarketIndex {
-            inner: self.element.market_index().clone(),
-        }
+        MarketIndex::from(self.element.market_index().clone())
     }
 
     /// Curve reference date.
     #[getter]
     fn reference_date(&self) -> Date {
-        Date {
-            inner: self.element.curve().reference_date(),
-        }
+        Date::from(self.element.curve().reference_date())
     }
 
     /// Day count convention of the curve, if available.
@@ -126,7 +134,19 @@ impl DiscountCurve {
 /// A constructed volatility surface.
 #[pyclass(module = "quantsupport", name = "VolatilitySurface", unsendable)]
 pub struct VolatilitySurface {
-    pub element: VolatilitySurfaceElement,
+    element: VolatilitySurfaceElement,
+}
+
+impl From<VolatilitySurfaceElement> for VolatilitySurface {
+    fn from(element: VolatilitySurfaceElement) -> Self {
+        Self { element }
+    }
+}
+
+impl VolatilitySurface {
+    pub fn index_name(&self) -> String {
+        self.element.market_index().to_string()
+    }
 }
 
 #[pymethods]
@@ -134,17 +154,13 @@ impl VolatilitySurface {
     /// Underlying market index.
     #[getter]
     fn market_index(&self) -> MarketIndex {
-        MarketIndex {
-            inner: self.element.market_index().clone(),
-        }
+        MarketIndex::from(self.element.market_index().clone())
     }
 
     /// Surface reference date.
     #[getter]
     fn reference_date(&self) -> Date {
-        Date {
-            inner: self.element.surface().reference_date(),
-        }
+        Date::from(self.element.surface().reference_date())
     }
 
     /// Volatility quotation convention (Black or Normal).
@@ -202,7 +218,19 @@ impl VolatilitySurface {
 /// A constructed volatility cube (expiry x underlying maturity x smile).
 #[pyclass(module = "quantsupport", name = "VolatilityCube", unsendable)]
 pub struct VolatilityCube {
-    pub element: VolatilityCubeElement,
+    element: VolatilityCubeElement,
+}
+
+impl From<VolatilityCubeElement> for VolatilityCube {
+    fn from(element: VolatilityCubeElement) -> Self {
+        Self { element }
+    }
+}
+
+impl VolatilityCube {
+    pub fn index_name(&self) -> String {
+        self.element.market_index().to_string()
+    }
 }
 
 #[pymethods]
@@ -210,17 +238,13 @@ impl VolatilityCube {
     /// Underlying market index.
     #[getter]
     fn market_index(&self) -> MarketIndex {
-        MarketIndex {
-            inner: self.element.market_index().clone(),
-        }
+        MarketIndex::from(self.element.market_index().clone())
     }
 
     /// Cube reference date.
     #[getter]
     fn reference_date(&self) -> Date {
-        Date {
-            inner: self.element.cube().reference_date(),
-        }
+        Date::from(self.element.cube().reference_date())
     }
 
     /// Volatility quotation convention (Black or Normal).
@@ -284,7 +308,19 @@ impl VolatilityCube {
 /// A constructed Monte Carlo simulation.
 #[pyclass(module = "quantsupport", name = "Simulation", unsendable)]
 pub struct Simulation {
-    pub element: MonteCarloSimulationElement,
+    element: MonteCarloSimulationElement,
+}
+
+impl From<MonteCarloSimulationElement> for Simulation {
+    fn from(element: MonteCarloSimulationElement) -> Self {
+        Self { element }
+    }
+}
+
+impl Simulation {
+    pub fn index_name(&self) -> String {
+        self.element.market_index().to_string()
+    }
 }
 
 #[pymethods]
@@ -356,9 +392,7 @@ impl Simulation {
     /// Simulated market index.
     #[getter]
     fn market_index(&self) -> MarketIndex {
-        MarketIndex {
-            inner: self.element.market_index().clone(),
-        }
+        MarketIndex::from(self.element.market_index().clone())
     }
 
     /// Number of simulated paths.
@@ -380,7 +414,7 @@ impl Simulation {
             .borrow()
             .dates()
             .iter()
-            .map(|&inner| Date { inner })
+            .map(|&inner| Date::from(inner))
             .collect()
     }
 

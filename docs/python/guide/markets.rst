@@ -188,12 +188,13 @@ Quote units depend on the instrument. Decimal rates, futures prices, and
 volatility quotes are each used in their own units; they are not converted to
 a common percentage.
 
-**Fixings.** Past fixings are stored separately from quotes.
-``FixingStore.add(index, date, value)`` records a published fixing. A forward
-curve projects future resets that have not been observed. If a contract needs
-a past fixing that is missing, valuation fails; a zero fixing is not used
-instead. A product's fixing calendar and lag are separate from its payment
-schedule.
+**Interest-rate fixings.** Store published observations separately from
+quotes with ``FixingStore.add(index, date, value)``. By default, missing
+required history stops valuation. For a reset today, the pricer uses the
+publication if present, including a zero rate. Otherwise it projects the
+reset from the index curve. A future entry is unavailable. The fixing
+calendar and lag determine the observation date independently of payment.
+See :doc:`valuation` for the curve-only policy.
 
 For the Chilean overnight index (ICP), use ``Calendar.ChileBanking`` to check
 publication dates. The fixing on 30 December 2026 accrues for five calendar

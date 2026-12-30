@@ -5,11 +5,14 @@ use crate::{
         conversion::{
             dataframe, datetime_column, extract_business_day_convention, extract_calendar,
             extract_currency, extract_date, extract_date_generation_rule, extract_frequency,
-            extract_market_index, extract_period, from_py, qs_err,
+            extract_market_index, extract_period, qs_err,
         },
         enums::Currency,
     },
-    instruments::coupons::CouponDefinition,
+    instruments::{
+        coupons::{coupon_specification, extract_coupons},
+        loan_terms,
+    },
     pricing::{
         context::PricingContext,
         extension::{Instrument, Trade},
@@ -20,10 +23,83 @@ use pyo3::{
     types::{PyDict, PyType},
 };
 use quantsupport::prelude::{
-    Currency as QsCurrency, Loan as QsLoan, LoanRepaymentStructure, LoanTrade, MakeInstrument,
-    MakeLoan, PrepaymentModelConfiguration, QSError, Recorded,
+    BusinessDayConvention, Calendar, CashflowType, Currency as QsCurrency, Date,
+    DateGenerationRule, Frequency, Instrument as _, Loan as QsLoan, LoanRepaymentStructure,
+    LoanTrade, MakeInstrument, MakeLoan, MarketIndex, Period, PrepaymentModelConfiguration,
+    QSError, Recorded, Scalar,
 };
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::Arc};
+
+/// Construction conventions retained for serialization and notional overrides.
+/// The native loan itself stores the resolved leg and all economic terms.
+#[derive(Clone, Default)]
+pub struct LoanSchedule {
+    payment_frequency: Option<Frequency>,
+    fixing_frequency: Option<Frequency>,
+    fixing_lag: Option<i32>,
+    index_tenor: Option<Period>,
+    calendar: Option<Calendar>,
+    business_day_convention: Option<BusinessDayConvention>,
+    date_generation_rule: Option<DateGenerationRule>,
+    end_of_month: Option<bool>,
+    first_coupon_date: Option<Date>,
+    next_to_last_coupon_date: Option<Date>,
+    first_coupon_tenor: Option<Period>,
+    next_to_last_coupon_tenor: Option<Period>,
+}
+
+impl LoanSchedule {
+    pub fn from_fields<'py>(
+        get: impl Fn(&str) -> PyResult<Option<Bound<'py, PyAny>>>,
+    ) -> PyResult<Self> {
+        macro_rules! schedule {
+            ($($key:ident => $convert:path),* $(,)?) => {
+                Self {
+                    $($key: get(stringify!($key))?.as_ref().map($convert).transpose()?,)*
+                }
+            };
+        }
+        Ok(schedule! {
+            payment_frequency => extract_frequency,
+            fixing_frequency => extract_frequency,
+            fixing_lag => PyAnyMethods::extract,
+            index_tenor => extract_period,
+            calendar => extract_calendar,
+            business_day_convention => extract_business_day_convention,
+            date_generation_rule => extract_date_generation_rule,
+            end_of_month => PyAnyMethods::extract,
+            first_coupon_date => extract_date,
+            next_to_last_coupon_date => extract_date,
+            first_coupon_tenor => extract_period,
+            next_to_last_coupon_tenor => extract_period,
+        })
+    }
+
+    pub fn apply<T: Scalar>(self, mut maker: MakeLoan<T>) -> MakeLoan<T> {
+        macro_rules! apply {
+            ($($key:ident => $setter:ident),* $(,)?) => {
+                $(if let Some(value) = self.$key {
+                    maker = maker.$setter(value);
+                })*
+            };
+        }
+        apply! {
+            payment_frequency => with_payment_frequency,
+            fixing_frequency => with_coupon_reset_frequency,
+            fixing_lag => with_fixing_lag_business_days,
+            index_tenor => with_index_observation_tenor,
+            calendar => with_calendar,
+            business_day_convention => with_business_day_convention,
+            date_generation_rule => with_date_generation_rule,
+            end_of_month => with_end_of_month,
+            first_coupon_date => with_first_coupon_date,
+            next_to_last_coupon_date => with_next_to_last_coupon_date,
+            first_coupon_tenor => with_first_coupon_tenor,
+            next_to_last_coupon_tenor => with_next_to_last_coupon_tenor,
+        }
+        maker
+    }
+}
 
 /// A native loan contract; rates and CPRs are fractions, not percentages.
 ///
@@ -95,14 +171,175 @@ use std::collections::HashSet;
 #[derive(Clone)]
 pub struct Loan {
     /// Native contractual cashflows and prepayment/credit terms used in valuation.
-    pub inner: QsLoan<Recorded>,
+    inner: QsLoan<Recorded>,
     principal: f64,
     payment_currency: QsCurrency,
     builder: MakeLoan<Recorded>,
+    prepayment: PrepaymentModelConfiguration,
     construction_parameters: serde_json::Value,
 }
 
 impl Loan {
+    /// Wrap the actual accepted leg without pricing or regenerating its dates.
+    /// The schedule conventions only serve serialization and subsequent overrides.
+    pub fn from_issued(
+        loan: &QsLoan,
+        mut schedule: LoanSchedule,
+    ) -> PyResult<PyClassInitializer<Self>> {
+        let mut payments = loan
+            .contractual_leg()
+            .linear_coupons_from(0)
+            .map(|(_, coupon)| coupon);
+        let first = payments.next().ok_or_else(|| {
+            crate::common::errors::invalid_value("Issued loan has no interest payments")
+        })?;
+        let last = payments.last().unwrap_or(first);
+        if schedule.first_coupon_tenor.take().is_some() {
+            schedule.first_coupon_date = Some(first.accrual_end_date());
+        }
+        if schedule.next_to_last_coupon_tenor.take().is_some() {
+            schedule.next_to_last_coupon_date = Some(last.accrual_start_date());
+        }
+        // Preserve the actual number of introductory payments. The last
+        // template repeats, including when a loan floats from its first coupon.
+        let template_count = loan
+            .coupon_rate_observations()
+            .iter()
+            .position(Option::is_some)
+            .map_or(1, |offset| offset + 1);
+        let coupons = loan
+            .contractual_leg()
+            .cashflows()
+            .iter()
+            .filter_map(|flow| match flow {
+                CashflowType::FixedRateCoupon(fixed) => Some(CashflowType::fixed(
+                    fixed.rate().rate(),
+                    fixed.rate().day_counter(),
+                )),
+                CashflowType::FloatingRateCoupon(_) => Some(flow.clone()),
+                _ => None,
+            })
+            .take(template_count)
+            .collect::<Vec<_>>();
+        let prepayment = loan
+            .prepayment_model()
+            .configuration()
+            .cloned()
+            .ok_or_else(|| {
+                crate::common::errors::invalid_value("Issued loan has no portable prepayment model")
+            })?;
+        Self::from_terms(
+            loan.identifier(),
+            first.accrual_start_date(),
+            last.accrual_end_date(),
+            loan.notional(),
+            &coupons,
+            loan.currency(),
+            loan.repayment_structure().cloned(),
+            Some(prepayment),
+            loan.credit_curve_index().cloned(),
+            Some(loan.recovery_fraction()),
+            loan.initial_amortization_rate(),
+            schedule,
+            None,
+            Some(loan),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn from_terms(
+        identifier: String,
+        start_date: Date,
+        maturity_date: Date,
+        notional: f64,
+        coupons: &[CashflowType<f64>],
+        currency: QsCurrency,
+        repayment: Option<LoanRepaymentStructure>,
+        prepayment: Option<PrepaymentModelConfiguration>,
+        credit_index: Option<MarketIndex>,
+        recovery: Option<f64>,
+        amortization_rate: Option<f64>,
+        schedule: LoanSchedule,
+        context: Option<PyRef<'_, PricingContext>>,
+        issued: Option<&QsLoan>,
+    ) -> PyResult<PyClassInitializer<Self>> {
+        let mut construction_parameters = serde_json::json!({
+            "identifier": identifier, "start_date": start_date, "maturity_date": maturity_date,
+            "notional": notional, "coupons": coupons.iter().map(coupon_specification).collect::<PyResult<Vec<_>>>()?,
+            "currency": currency, "repayment": repayment,
+            "payment_frequency": schedule.payment_frequency, "fixing_frequency": schedule.fixing_frequency,
+            "prepayment": prepayment, "credit_index": credit_index,
+            "recovery": recovery, "fixing_lag": schedule.fixing_lag, "index_tenor": schedule.index_tenor,
+            "calendar": schedule.calendar, "business_day_convention": schedule.business_day_convention,
+            "amortization_rate": amortization_rate,
+            "date_generation_rule": schedule.date_generation_rule, "end_of_month": schedule.end_of_month,
+            "first_coupon_date": schedule.first_coupon_date, "next_to_last_coupon_date": schedule.next_to_last_coupon_date,
+        });
+        let mut builder = MakeLoan::default()
+            .with_identifier(identifier.clone())
+            .with_start_date(start_date)
+            .with_maturity_date(maturity_date)
+            .with_notional(notional)
+            .with_coupons(coupons.iter().map(|coupon| coupon.clone().into()).collect())
+            .with_currency(currency);
+        if let Some(value) = repayment {
+            builder = builder.with_repayment_structure(value);
+        }
+        builder = schedule.apply(builder);
+        let prepayment = prepayment.unwrap_or_default();
+        builder = builder.with_prepayment_configuration(prepayment.clone());
+        if let Some(value) = credit_index {
+            builder = builder.with_credit_curve_index(value);
+        }
+        if let Some(value) = recovery {
+            builder = builder.with_recovery_fraction(value);
+        }
+        if let Some(value) = amortization_rate {
+            builder = builder.with_initial_amortization_rate(value);
+        }
+        let inner = match (issued, context) {
+            (Some(loan), _) => {
+                let recorded_model = prepayment
+                    .map_parameters(|_, rate| Recorded::scalar(rate))
+                    .map_err(qs_err)?;
+                loan.clone()
+                    .into_scalar(Arc::new(recorded_model))
+                    .map_err(qs_err)?
+            }
+            (None, Some(context)) => builder
+                .build_using(&context.market_view()?)
+                .map_err(qs_err)?,
+            (None, None) if !builder.is_resolved() => {
+                return Err(qs_err(QSError::UnresolvedProductErr(
+                    "Loan needs an initial floating coupon observation for amortization. Supply amortization_rate, set the first coupon fixing, or use MakeLoan(...).build_using(context) with an active PricingContext".into(),
+                )));
+            }
+            (None, None) => builder.build().map_err(qs_err)?,
+        };
+        construction_parameters["amortization_rate"] =
+            serde_json::json!(inner.initial_amortization_rate());
+        if let Some(rate) = inner.initial_amortization_rate() {
+            builder = builder.with_initial_amortization_rate(rate);
+        }
+        Ok(
+            PyClassInitializer::from(Instrument::new(identifier)).add_subclass(Self {
+                inner,
+                principal: notional,
+                prepayment,
+                payment_currency: currency,
+                builder,
+                construction_parameters,
+            }),
+        )
+    }
+
+    /// Preserve the contractual prepayment rule when converting a position to numeric paths.
+    pub fn build_numeric_trade(&self, position: &Trade) -> PyResult<LoanTrade<f64>> {
+        self.build_native_loan_trade(position)?
+            .into_scalar(Arc::new(self.prepayment.clone()))
+            .map_err(qs_err)
+    }
+
     /// Builds a native position, rebuilding principal for a notional override.
     ///
     /// Reuses the original loan otherwise. Execution date and side come from
@@ -163,17 +400,17 @@ impl Loan {
         first_coupon_date: Option<&Bound<'_, PyAny>>,
         next_to_last_coupon_date: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<PyClassInitializer<Self>> {
-        let coupons = CouponDefinition::list_from_py(coupons, "Loan.coupons")?;
+        let coupons = extract_coupons(coupons, "Loan.coupons")?;
         let start_date = extract_date(start_date)?;
         let maturity_date = extract_date(maturity_date)?;
         let currency = extract_currency(currency)?;
         let repayment = repayment
-            .map(|value| from_py::<LoanRepaymentStructure>(value, "loan repayment"))
+            .map(loan_terms::LoanRepaymentStructure::extract_native_terms)
             .transpose()?;
         let payment_frequency = payment_frequency.map(extract_frequency).transpose()?;
         let fixing_frequency = fixing_frequency.map(extract_frequency).transpose()?;
         let prepayment = prepayment
-            .map(|value| from_py::<PrepaymentModelConfiguration>(value, "prepayment"))
+            .map(loan_terms::PrepaymentModelConfiguration::extract_native_terms)
             .transpose()?;
         let credit_index = credit_index.map(extract_market_index).transpose()?;
         let index_tenor = index_tenor.map(extract_period).transpose()?;
@@ -186,99 +423,34 @@ impl Loan {
             .transpose()?;
         let first_coupon_date = first_coupon_date.map(extract_date).transpose()?;
         let next_to_last_coupon_date = next_to_last_coupon_date.map(extract_date).transpose()?;
-        let mut construction_parameters = serde_json::json!({
-            "identifier": identifier, "start_date": start_date, "maturity_date": maturity_date,
-            "notional": notional, "coupons": coupons.iter().map(CouponDefinition::specification).collect::<PyResult<Vec<_>>>()?,
-            "currency": currency, "repayment": repayment,
-            "payment_frequency": payment_frequency, "fixing_frequency": fixing_frequency,
-            "prepayment": prepayment, "credit_index": credit_index,
-            "recovery": recovery, "fixing_lag": fixing_lag, "index_tenor": index_tenor,
-            "calendar": calendar, "business_day_convention": business_day_convention,
-            "amortization_rate": amortization_rate,
-            "date_generation_rule": date_generation_rule, "end_of_month": end_of_month,
-            "first_coupon_date": first_coupon_date, "next_to_last_coupon_date": next_to_last_coupon_date,
-        });
-        let mut builder = MakeLoan::default()
-            .with_identifier(identifier.clone())
-            .with_start_date(start_date)
-            .with_maturity_date(maturity_date)
-            .with_notional(notional)
-            .with_coupons(
-                coupons
-                    .iter()
-                    .map(|coupon| coupon.inner.clone().into())
-                    .collect(),
-            )
-            .with_currency(currency);
-        if let Some(value) = repayment {
-            builder = builder.with_repayment_structure(value);
-        }
-        if let Some(value) = payment_frequency {
-            builder = builder.with_payment_frequency(value);
-        }
-        if let Some(value) = fixing_frequency {
-            builder = builder.with_coupon_reset_frequency(value);
-        }
-        if let Some(value) = prepayment {
-            builder = builder.with_prepayment_configuration(value);
-        }
-        if let Some(value) = credit_index {
-            builder = builder.with_credit_curve_index(value);
-        }
-        if let Some(value) = recovery {
-            builder = builder.with_recovery_fraction(value);
-        }
-        if let Some(value) = fixing_lag {
-            builder = builder.with_fixing_lag_business_days(value);
-        }
-        if let Some(value) = index_tenor {
-            builder = builder.with_index_observation_tenor(value);
-        }
-        if let Some(value) = calendar {
-            builder = builder.with_calendar(value);
-        }
-        if let Some(value) = business_day_convention {
-            builder = builder.with_business_day_convention(value);
-        }
-        if let Some(value) = amortization_rate {
-            builder = builder.with_initial_amortization_rate(value);
-        }
-        if let Some(rule) = date_generation_rule {
-            builder = builder.with_date_generation_rule(rule);
-        }
-        if let Some(enabled) = end_of_month {
-            builder = builder.with_end_of_month(enabled);
-        }
-        if let Some(date) = first_coupon_date {
-            builder = builder.with_first_coupon_date(date);
-        }
-        if let Some(date) = next_to_last_coupon_date {
-            builder = builder.with_next_to_last_coupon_date(date);
-        }
-        let inner = match context {
-            Some(context) => builder
-                .build_using(&context.market_view()?)
-                .map_err(qs_err)?,
-            None if !builder.is_resolved() => {
-                return Err(qs_err(QSError::UnresolvedProductErr(
-                    "Loan needs an initial floating coupon observation for amortization. Supply amortization_rate, set the first coupon fixing, or use MakeLoan(...).build_using(context) with an active PricingContext".into(),
-                )));
-            }
-            None => builder.build().map_err(qs_err)?,
+        let schedule = LoanSchedule {
+            payment_frequency,
+            fixing_frequency,
+            fixing_lag,
+            index_tenor,
+            calendar,
+            business_day_convention,
+            date_generation_rule,
+            end_of_month,
+            first_coupon_date,
+            next_to_last_coupon_date,
+            ..LoanSchedule::default()
         };
-        construction_parameters["amortization_rate"] =
-            serde_json::json!(inner.initial_amortization_rate());
-        if let Some(rate) = inner.initial_amortization_rate() {
-            builder = builder.with_initial_amortization_rate(rate);
-        }
-        Ok(
-            PyClassInitializer::from(Instrument::new(identifier)).add_subclass(Self {
-                inner,
-                principal: notional,
-                payment_currency: currency,
-                builder,
-                construction_parameters,
-            }),
+        Self::from_terms(
+            identifier,
+            start_date,
+            maturity_date,
+            notional,
+            &coupons,
+            currency,
+            repayment,
+            prepayment,
+            credit_index,
+            recovery,
+            amortization_rate,
+            schedule,
+            context,
+            None,
         )
     }
 
@@ -395,4 +567,4 @@ impl Loan {
     }
 }
 
-crate::common::representation::impl_dict_protocol!(Loan);
+impl_dict_protocol!(Loan);

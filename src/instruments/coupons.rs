@@ -39,7 +39,7 @@ use crate::time::Date;
 #[pyclass(module = "quantsupport", frozen, from_py_object)]
 #[derive(Clone)]
 pub struct InterestRate {
-    pub inner: QsRate<f64>,
+    inner: QsRate<f64>,
 }
 
 fn rate_definition(
@@ -74,7 +74,7 @@ impl InterestRate {
         compounding: Option<&Bound<'_, PyAny>>,
         frequency: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
-        finite(rate)?;
+        require_finite_input(rate)?;
         Ok(Self {
             inner: QsRate::from_rate_definition(
                 rate,
@@ -146,7 +146,7 @@ impl InterestRate {
     }
 }
 
-fn finite(value: f64) -> PyResult<()> {
+fn require_finite_input(value: f64) -> PyResult<()> {
     if value.is_finite() {
         Ok(())
     } else {
@@ -164,15 +164,15 @@ fn finite(value: f64) -> PyResult<()> {
 #[pyclass(module = "quantsupport", frozen, from_py_object)]
 #[derive(Clone)]
 pub struct PayoffOps {
-    pub inner: QsPayoff,
+    inner: QsPayoff,
 }
 impl PayoffOps {
-    fn extract(obj: &Bound<'_, PyAny>) -> PyResult<Self> {
+    fn extract_payoff(obj: &Bound<'_, PyAny>) -> PyResult<Self> {
         if let Ok(payoff) = obj.extract::<Self>() {
             return Ok(payoff);
         }
         if let Ok(value) = obj.extract::<f64>() {
-            finite(value)?;
+            require_finite_input(value)?;
             return Ok(Self {
                 inner: QsPayoff::Const(value),
             });
@@ -181,15 +181,15 @@ impl PayoffOps {
             inner: from_py(obj, "payoff operations")?,
         })
     }
-    fn binary(
+    fn combine_payoffs(
         &self,
         other: &Bound<'_, PyAny>,
-        op: fn(Box<QsPayoff>, Box<QsPayoff>) -> QsPayoff,
+        payoff_operation: fn(Box<QsPayoff>, Box<QsPayoff>) -> QsPayoff,
     ) -> PyResult<Self> {
         Ok(Self {
-            inner: op(
+            inner: payoff_operation(
                 Box::new(self.inner.clone()),
-                Box::new(Self::extract(other)?.inner),
+                Box::new(Self::extract_payoff(other)?.inner),
             ),
         })
     }
@@ -197,82 +197,91 @@ impl PayoffOps {
 #[pymethods]
 #[allow(non_snake_case)]
 impl PayoffOps {
+    /// The observed index fixing before applying bounds or adding the coupon spread.
     #[classattr]
     fn Index() -> Self {
         Self {
             inner: QsPayoff::Index,
         }
     }
+    /// A fixed decimal amount independent of the index fixing.
     #[staticmethod]
     fn Const(value: f64) -> PyResult<Self> {
-        finite(value)?;
+        require_finite_input(value)?;
         Ok(Self {
             inner: QsPayoff::Const(value),
         })
     }
+    /// Use the higher of two payoff expressions, for example to floor a floating rate.
     #[staticmethod]
     fn Max(left: &Bound<'_, PyAny>, right: &Bound<'_, PyAny>) -> PyResult<Self> {
-        Self::extract(left)?.binary(right, QsPayoff::Max)
+        Self::extract_payoff(left)?.combine_payoffs(right, QsPayoff::Max)
     }
+    /// Use the lower of two payoff expressions, for example to cap a floating rate.
     #[staticmethod]
     fn Min(left: &Bound<'_, PyAny>, right: &Bound<'_, PyAny>) -> PyResult<Self> {
-        Self::extract(left)?.binary(right, QsPayoff::Min)
+        Self::extract_payoff(left)?.combine_payoffs(right, QsPayoff::Min)
     }
+    /// Multiply two expressions, for example an index and its participation factor.
     #[staticmethod]
     fn Times(left: &Bound<'_, PyAny>, right: &Bound<'_, PyAny>) -> PyResult<Self> {
-        Self::extract(left)?.binary(right, QsPayoff::Times)
+        Self::extract_payoff(left)?.combine_payoffs(right, QsPayoff::Times)
     }
+    /// Add the two payoff expressions at the same fixing.
     #[staticmethod]
     fn Plus(left: &Bound<'_, PyAny>, right: &Bound<'_, PyAny>) -> PyResult<Self> {
-        Self::extract(left)?.binary(right, QsPayoff::Plus)
+        Self::extract_payoff(left)?.combine_payoffs(right, QsPayoff::Plus)
     }
+    /// Subtract the right payoff from the left at the same fixing.
     #[staticmethod]
     fn Minus(left: &Bound<'_, PyAny>, right: &Bound<'_, PyAny>) -> PyResult<Self> {
-        Self::extract(left)?.binary(right, QsPayoff::Minus)
+        Self::extract_payoff(left)?.combine_payoffs(right, QsPayoff::Minus)
     }
+    /// Cap the current payoff at the value of the other expression.
     fn min(&self, other: &Bound<'_, PyAny>) -> PyResult<Self> {
-        self.binary(other, QsPayoff::Min)
+        self.combine_payoffs(other, QsPayoff::Min)
     }
+    /// Floor the current payoff at the value of the other expression.
     fn max(&self, other: &Bound<'_, PyAny>) -> PyResult<Self> {
-        self.binary(other, QsPayoff::Max)
+        self.combine_payoffs(other, QsPayoff::Max)
     }
     fn __add__(&self, other: &Bound<'_, PyAny>) -> PyResult<Self> {
-        self.binary(other, QsPayoff::Plus)
+        self.combine_payoffs(other, QsPayoff::Plus)
     }
     fn __radd__(&self, other: &Bound<'_, PyAny>) -> PyResult<Self> {
         Ok(Self {
             inner: QsPayoff::Plus(
-                Box::new(Self::extract(other)?.inner),
+                Box::new(Self::extract_payoff(other)?.inner),
                 Box::new(self.inner.clone()),
             ),
         })
     }
     fn __sub__(&self, other: &Bound<'_, PyAny>) -> PyResult<Self> {
-        self.binary(other, QsPayoff::Minus)
+        self.combine_payoffs(other, QsPayoff::Minus)
     }
     fn __rsub__(&self, other: &Bound<'_, PyAny>) -> PyResult<Self> {
         Ok(Self {
             inner: QsPayoff::Minus(
-                Box::new(Self::extract(other)?.inner),
+                Box::new(Self::extract_payoff(other)?.inner),
                 Box::new(self.inner.clone()),
             ),
         })
     }
     fn __mul__(&self, other: &Bound<'_, PyAny>) -> PyResult<Self> {
-        self.binary(other, QsPayoff::Times)
+        self.combine_payoffs(other, QsPayoff::Times)
     }
     fn __rmul__(&self, other: &Bound<'_, PyAny>) -> PyResult<Self> {
-        self.binary(other, QsPayoff::Times)
+        self.combine_payoffs(other, QsPayoff::Times)
     }
     /// Evaluates the native expression at a decimal index fixing.
     fn eval(&self, index_fixing: f64) -> PyResult<f64> {
-        finite(index_fixing)?;
+        require_finite_input(index_fixing)?;
         self.inner.eval(index_fixing).map_err(qs_err)
     }
     /// Reconstructs the native expression tree from its serialized representation.
     #[staticmethod]
     fn from_dict(obj: &Bound<'_, PyAny>) -> PyResult<Self> {
-        Self::extract(obj)
+        Self::extract_payoff(obj)
     }
     fn to_dict<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         crate::common::representation::to_dict(py, &self.inner)
@@ -292,7 +301,7 @@ impl PayoffOps {
 #[pyclass(module = "quantsupport", frozen, from_py_object)]
 #[derive(Clone)]
 pub struct FixedRateCoupon {
-    pub inner: QsFixed<f64>,
+    inner: QsFixed<f64>,
 }
 #[pymethods]
 impl FixedRateCoupon {
@@ -312,7 +321,7 @@ impl FixedRateCoupon {
         } else {
             from_py(rate, "interest rate")?
         };
-        finite(rate.rate())?;
+        require_finite_input(rate.rate())?;
         let (start, end, payment) =
             coupon_dates(notional, accrual_start_date, accrual_end_date, payment_date)?;
         Ok(Self {
@@ -351,7 +360,7 @@ impl FixedRateCoupon {
 #[pyclass(module = "quantsupport", frozen, from_py_object)]
 #[derive(Clone)]
 pub struct FloatingRateCoupon {
-    pub inner: QsFloating<f64>,
+    inner: QsFloating<f64>,
 }
 #[pymethods]
 impl FloatingRateCoupon {
@@ -369,7 +378,7 @@ impl FloatingRateCoupon {
         payment_date: Option<&Bound<'_, PyAny>>,
         fixing: Option<f64>,
     ) -> PyResult<Self> {
-        finite(spread)?;
+        require_finite_input(spread)?;
         let (start, end, payment) =
             coupon_dates(notional, accrual_start_date, accrual_end_date, payment_date)?;
         let mut coupon = QsFloating::new(
@@ -385,16 +394,14 @@ impl FloatingRateCoupon {
             coupon = coupon.with_day_counter(extract_day_counter(day_counter)?);
         }
         if let Some(fixing) = fixing {
-            finite(fixing)?;
+            require_finite_input(fixing)?;
             coupon.set_fixing(fixing);
         }
         Ok(Self { inner: coupon })
     }
     #[getter]
     fn index(&self) -> MarketIndex {
-        MarketIndex {
-            inner: self.inner.market_index().clone(),
-        }
+        MarketIndex::from(self.inner.market_index().clone())
     }
     #[getter]
     fn spread(&self) -> f64 {
@@ -432,7 +439,7 @@ impl FloatingRateCoupon {
 #[pyclass(module = "quantsupport", frozen, from_py_object)]
 #[derive(Clone)]
 pub struct OptionEmbeddedCoupon {
-    pub inner: QsOption<f64>,
+    inner: QsOption<f64>,
 }
 #[pymethods]
 impl OptionEmbeddedCoupon {
@@ -451,7 +458,7 @@ impl OptionEmbeddedCoupon {
         payment_date: Option<&Bound<'_, PyAny>>,
         fixing: Option<f64>,
     ) -> PyResult<Self> {
-        finite(spread)?;
+        require_finite_input(spread)?;
         let (start, end, payment) =
             coupon_dates(notional, accrual_start_date, accrual_end_date, payment_date)?;
         let mut coupon = QsOption::new(
@@ -461,7 +468,7 @@ impl OptionEmbeddedCoupon {
             start,
             end,
             payment,
-            PayoffOps::extract(payoff)?.inner,
+            PayoffOps::extract_payoff(payoff)?.inner,
         );
         if let Some(day_counter) = day_counter {
             coupon = coupon.with_day_counter(extract_day_counter(day_counter)?);
@@ -470,16 +477,14 @@ impl OptionEmbeddedCoupon {
             .validate_coupon()
             .map_err(qs_err)?;
         if let Some(fixing) = fixing {
-            finite(fixing)?;
+            require_finite_input(fixing)?;
             coupon = coupon.with_fixing(fixing);
         }
         Ok(Self { inner: coupon })
     }
     #[getter]
     fn index(&self) -> MarketIndex {
-        MarketIndex {
-            inner: self.inner.market_index().clone(),
-        }
+        MarketIndex::from(self.inner.market_index().clone())
     }
     #[getter]
     fn spread(&self) -> f64 {
@@ -543,7 +548,7 @@ macro_rules! coupon_methods {
             /// Loads a tagged coupon specification returned by to_dict().
             #[staticmethod]
             fn from_dict(obj: &Bound<'_, PyAny>) -> PyResult<Self> {
-                match CouponDefinition::from_py(obj)?.inner {
+                match extract_coupon(obj)? {
                     CashflowType::$variant(inner) => Ok(Self { inner }),
                     _ => Err(pyo3::exceptions::PyTypeError::new_err(concat!(
                         "Expected ",
@@ -551,28 +556,25 @@ macro_rules! coupon_methods {
                     ))),
                 }
             }
+            /// Principal earning interest for this coupon's accrual period.
             #[getter]
             fn notional(&self) -> f64 {
                 self.inner.notional()
             }
             #[getter]
             fn accrual_start_date(&self) -> Date {
-                Date {
-                    inner: self.inner.accrual_start_date(),
-                }
+                Date::from(self.inner.accrual_start_date())
             }
             #[getter]
             fn accrual_end_date(&self) -> Date {
-                Date {
-                    inner: self.inner.accrual_end_date(),
-                }
+                Date::from(self.inner.accrual_end_date())
             }
             #[getter]
             fn payment_date(&self) -> Date {
-                Date {
-                    inner: self.inner.payment_date(),
-                }
+                Date::from(self.inner.payment_date())
             }
+            /// Interest due on the full contractual accrual period, before any trade sign.
+            /// A floating coupon requires its index fixing to be known.
             fn amount(&self) -> PyResult<f64> {
                 self.inner.amount().map_err(qs_err)
             }
@@ -590,10 +592,7 @@ macro_rules! coupon_methods {
             fn to_dict<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
                 pythonize::pythonize(
                     py,
-                    &CouponDefinition {
-                        inner: CashflowType::$variant(self.inner.clone()),
-                    }
-                    .specification()?,
+                    &coupon_specification(&CashflowType::$variant(self.inner.clone()))?,
                 )
                 .map_err(qs_err)
             }
@@ -604,188 +603,203 @@ coupon_methods!(FixedRateCoupon, FixedRateCoupon);
 coupon_methods!(FloatingRateCoupon, FloatingRateCoupon);
 coupon_methods!(OptionEmbeddedCoupon, OptionEmbeddedCoupon);
 
-/// Serialization adapter around the library's native cashflow enum.
-#[derive(Clone)]
-pub struct CouponDefinition {
-    pub inner: CashflowType<f64>,
-}
-impl CouponDefinition {
-    /// Read a flat coupon sequence and identify the failing entry in errors.
-    pub fn list_from_py(obj: &Bound<'_, PyAny>, path: &str) -> PyResult<Vec<Self>> {
-        let values = obj.extract::<Vec<Bound<'_, PyAny>>>().map_err(|cause| {
-            let error = crate::common::errors::invalid_type(
-                obj,
-                "a flat sequence of coupon objects or tagged dicts",
-                None,
-            );
-            error.set_cause(obj.py(), Some(cause));
-            at_path(obj.py(), path, error)
-        })?;
-        values
-            .iter()
-            .enumerate()
-            .map(|(index, value)| {
-                Self::from_py(value)
-                    .map_err(|error| at_path(obj.py(), &format!("{path}[{index}]"), error))
-            })
-            .collect()
-    }
-
-    /// Returns an independent Python coupon with the native contractual terms.
-    pub fn to_python(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        match &self.inner {
-            CashflowType::FixedRateCoupon(inner) => Py::new(
-                py,
-                FixedRateCoupon {
-                    inner: inner.clone(),
-                },
-            )
-            .map(Py::into_any),
-            CashflowType::FloatingRateCoupon(inner) => Py::new(
-                py,
-                FloatingRateCoupon {
-                    inner: inner.clone(),
-                },
-            )
-            .map(Py::into_any),
-            CashflowType::OptionEmbeddedCoupon(inner) => Py::new(
-                py,
-                OptionEmbeddedCoupon {
-                    inner: inner.clone(),
-                },
-            )
-            .map(Py::into_any),
-            _ => Err(crate::common::errors::invalid_value(
-                "Expected a contractual coupon",
-            )),
-        }
-    }
-
-    pub fn from_py(obj: &Bound<'_, PyAny>) -> PyResult<Self> {
-        if let Ok(c) = obj.extract::<FixedRateCoupon>() {
-            return Ok(Self {
-                inner: CashflowType::FixedRateCoupon(c.inner),
-            });
-        }
-        if let Ok(c) = obj.extract::<FloatingRateCoupon>() {
-            return Ok(Self {
-                inner: CashflowType::FloatingRateCoupon(c.inner),
-            });
-        }
-        if let Ok(c) = obj.extract::<OptionEmbeddedCoupon>() {
-            return Ok(Self {
-                inner: CashflowType::OptionEmbeddedCoupon(c.inner),
-            });
-        }
-        let spec = expect_dict(
+/// Read a flat coupon sequence and identify the failing entry in errors.
+pub fn extract_coupons(obj: &Bound<'_, PyAny>, path: &str) -> PyResult<Vec<CashflowType<f64>>> {
+    let values = obj.extract::<Vec<Bound<'_, PyAny>>>().map_err(|cause| {
+        let error = crate::common::errors::invalid_type(
             obj,
-            "coupon (expected a coupon object or tagged dict; use a flat coupon list)",
-        )?;
-        if spec.len() != 1 {
-            return Err(pyo3::exceptions::PyValueError::new_err(
-                "A coupon specification requires one cashflow kind",
-            ));
-        }
-        let (kind, terms) = spec
-            .iter()
-            .next()
-            .ok_or_else(|| crate::common::errors::invalid_value("Missing coupon kind"))?;
-        let kind: String = kind.extract()?;
-        let terms = expect_dict(&terms, &format!("{kind} coupon terms"))
-            .map_err(|error| crate::common::errors::context(obj.py(), error, None, Some(&kind)))?;
-        let py = obj.py();
-        // Compact legacy JSON remains readable; all new output preserves native payoff trees.
-        if (kind == "Floating" || kind == "FloatingRateCoupon")
-            && (terms.contains("floor")? || terms.contains("cap")?)
-        {
-            let index = terms
-                .get_item("index")?
-                .ok_or_else(|| crate::common::errors::invalid_value("Missing coupon index"))?;
-            let spread = terms
-                .get_item("spread")?
-                .map(|v| v.extract::<f64>())
-                .transpose()?
-                .unwrap_or(0.0);
-            let bound = |name| -> PyResult<Option<f64>> {
-                terms
-                    .get_item(name)?
-                    .filter(|v| !v.is_none())
-                    .map(|v| v.extract())
-                    .transpose()
-            };
-            let inner = CashflowType::floating(
-                extract_market_index(&index)?,
-                spread,
-                bound("floor")?,
-                bound("cap")?,
-            )
-            .map_err(qs_err)?;
-            inner.validate_coupon().map_err(qs_err)?;
-            let day_counter = terms
-                .get_item("day_counter")?
-                .filter(|value| !value.is_none())
-                .map(|value| extract_day_counter(&value))
-                .transpose()?;
-            let inner = match (inner, day_counter) {
-                (CashflowType::FloatingRateCoupon(coupon), Some(basis)) => {
-                    CashflowType::FloatingRateCoupon(coupon.with_day_counter(basis))
-                }
-                (CashflowType::OptionEmbeddedCoupon(coupon), Some(basis)) => {
-                    CashflowType::OptionEmbeddedCoupon(coupon.with_day_counter(basis))
-                }
-                (coupon, _) => coupon,
-            };
-            return Ok(Self { inner });
-        }
-        let value = match kind.as_str() {
-            "Fixed" | "FixedRateCoupon" => {
-                py.get_type::<FixedRateCoupon>().call((), Some(terms))?
-            }
-            "Floating" | "FloatingRateCoupon" => {
-                py.get_type::<FloatingRateCoupon>().call((), Some(terms))?
-            }
-            "OptionEmbeddedCoupon" => py
-                .get_type::<OptionEmbeddedCoupon>()
-                .call((), Some(terms))?,
-            _ => {
-                return Err(pyo3::exceptions::PyValueError::new_err(format!(
-                    "Unsupported coupon cashflow kind '{kind}'"
-                )))
-            }
-        };
-        Self::from_py(&value)
-    }
-    pub fn specification(&self) -> PyResult<serde_json::Value> {
-        let (kind, mut terms) = match &self.inner {
-            CashflowType::FixedRateCoupon(c) => (
-                "FixedRateCoupon",
-                serde_json::json!({"rate":c.rate(),"notional":c.notional(),"accrual_start_date":c.accrual_start_date(),"accrual_end_date":c.accrual_end_date(),"payment_date":c.payment_date()}),
-            ),
-            CashflowType::FloatingRateCoupon(c) => (
-                "FloatingRateCoupon",
-                serde_json::json!({"index":c.market_index(),"spread":c.spread(),"day_counter":c.day_counter(),"fixing":c.fixing(),"notional":c.notional(),"accrual_start_date":c.accrual_start_date(),"accrual_end_date":c.accrual_end_date(),"payment_date":c.payment_date()}),
-            ),
-            CashflowType::OptionEmbeddedCoupon(c) => (
-                "OptionEmbeddedCoupon",
-                serde_json::json!({"index":c.market_index(),"spread":c.spread(),"payoff":c.payoff_ops(),"day_counter":c.day_counter().map_err(qs_err)?,"fixing":c.fixing(),"notional":c.notional(),"accrual_start_date":c.accrual_start_date(),"accrual_end_date":c.accrual_end_date(),"payment_date":c.payment_date()}),
-            ),
-            _ => {
-                return Err(crate::common::errors::invalid_value(
-                    "Expected a native coupon cashflow",
-                ))
-            }
-        };
-        // Template dates are placeholders rather than a dated accrual interval.
-        if terms["accrual_start_date"] == terms["accrual_end_date"] {
-            for name in ["accrual_start_date", "accrual_end_date", "payment_date"] {
-                terms.as_object_mut().unwrap().remove(name);
-            }
-        }
-        Ok(serde_json::json!({kind:terms}))
+            "a flat sequence of coupon objects or tagged dicts",
+            None,
+        );
+        error.set_cause(obj.py(), Some(cause));
+        at_path(obj.py(), path, error)
+    })?;
+    values
+        .iter()
+        .enumerate()
+        .map(|(index, value)| {
+            extract_coupon(value)
+                .map_err(|error| at_path(obj.py(), &format!("{path}[{index}]"), error))
+        })
+        .collect()
+}
+
+/// Returns an independent Python coupon with the native contractual terms.
+pub fn coupon_to_python(cashflow: &CashflowType<f64>, py: Python<'_>) -> PyResult<Py<PyAny>> {
+    match cashflow {
+        CashflowType::FixedRateCoupon(inner) => Py::new(
+            py,
+            FixedRateCoupon {
+                inner: inner.clone(),
+            },
+        )
+        .map(Py::into_any),
+        CashflowType::FloatingRateCoupon(inner) => Py::new(
+            py,
+            FloatingRateCoupon {
+                inner: inner.clone(),
+            },
+        )
+        .map(Py::into_any),
+        CashflowType::OptionEmbeddedCoupon(inner) => Py::new(
+            py,
+            OptionEmbeddedCoupon {
+                inner: inner.clone(),
+            },
+        )
+        .map(Py::into_any),
+        _ => Err(crate::common::errors::invalid_value(
+            "Expected a contractual coupon",
+        )),
     }
 }
 
-crate::common::representation::impl_dict_protocol!(
+/// Read either a bound native coupon or a tagged dictionary into the library cashflow.
+fn extract_coupon(obj: &Bound<'_, PyAny>) -> PyResult<CashflowType<f64>> {
+    if let Ok(coupon) = obj.extract::<FixedRateCoupon>() {
+        return Ok(CashflowType::FixedRateCoupon(coupon.inner));
+    }
+    if let Ok(coupon) = obj.extract::<FloatingRateCoupon>() {
+        return Ok(CashflowType::FloatingRateCoupon(coupon.inner));
+    }
+    if let Ok(coupon) = obj.extract::<OptionEmbeddedCoupon>() {
+        return Ok(CashflowType::OptionEmbeddedCoupon(coupon.inner));
+    }
+    let specification = expect_dict(
+        obj,
+        "coupon (expected a coupon object or tagged dict; use a flat coupon list)",
+    )?;
+    if specification.len() != 1 {
+        return Err(pyo3::exceptions::PyValueError::new_err(
+            "A coupon specification requires one cashflow kind",
+        ));
+    }
+    let (kind, terms) = specification
+        .iter()
+        .next()
+        .ok_or_else(|| crate::common::errors::invalid_value("Missing coupon kind"))?;
+    let kind: String = kind.extract()?;
+    let terms = expect_dict(&terms, &format!("{kind} coupon terms"))
+        .map_err(|error| crate::common::errors::context(obj.py(), error, None, Some(&kind)))?;
+    let py = obj.py();
+    // Compact legacy JSON remains readable; all new output preserves native payoff trees.
+    if (kind == "Floating" || kind == "FloatingRateCoupon")
+        && (terms.contains("floor")? || terms.contains("cap")?)
+    {
+        let index = terms
+            .get_item("index")?
+            .ok_or_else(|| crate::common::errors::invalid_value("Missing coupon index"))?;
+        let spread = terms
+            .get_item("spread")?
+            .map(|field_value| field_value.extract::<f64>())
+            .transpose()?
+            .unwrap_or(0.0);
+        let bound = |name| -> PyResult<Option<f64>> {
+            terms
+                .get_item(name)?
+                .filter(|field_value| !field_value.is_none())
+                .map(|field_value| field_value.extract())
+                .transpose()
+        };
+        let inner = CashflowType::floating(
+            extract_market_index(&index)?,
+            spread,
+            bound("floor")?,
+            bound("cap")?,
+        )
+        .map_err(qs_err)?;
+        inner.validate_coupon().map_err(qs_err)?;
+        let day_counter = terms
+            .get_item("day_counter")?
+            .filter(|value| !value.is_none())
+            .map(|value| extract_day_counter(&value))
+            .transpose()?;
+        let inner = match (inner, day_counter) {
+            (CashflowType::FloatingRateCoupon(coupon), Some(basis)) => {
+                CashflowType::FloatingRateCoupon(coupon.with_day_counter(basis))
+            }
+            (CashflowType::OptionEmbeddedCoupon(coupon), Some(basis)) => {
+                CashflowType::OptionEmbeddedCoupon(coupon.with_day_counter(basis))
+            }
+            (coupon, _) => coupon,
+        };
+        return Ok(inner);
+    }
+    let value = match kind.as_str() {
+        "Fixed" | "FixedRateCoupon" => py.get_type::<FixedRateCoupon>().call((), Some(terms))?,
+        "Floating" | "FloatingRateCoupon" => {
+            py.get_type::<FloatingRateCoupon>().call((), Some(terms))?
+        }
+        "OptionEmbeddedCoupon" => py
+            .get_type::<OptionEmbeddedCoupon>()
+            .call((), Some(terms))?,
+        _ => {
+            return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                "Unsupported coupon cashflow kind '{kind}'"
+            )))
+        }
+    };
+    extract_coupon(&value)
+}
+
+/// Serialize the contract with its original index, fixing and payoff, if present.
+/// A unit template omits the placeholder dates that the maker later sets.
+pub fn coupon_specification(cashflow: &CashflowType<f64>) -> PyResult<serde_json::Value> {
+    let (coupon_kind, mut terms) = match cashflow {
+        CashflowType::FixedRateCoupon(coupon) => (
+            "FixedRateCoupon",
+            serde_json::json!({
+                "rate": coupon.rate(),
+                "notional": coupon.notional(),
+                "accrual_start_date": coupon.accrual_start_date(),
+                "accrual_end_date": coupon.accrual_end_date(),
+                "payment_date": coupon.payment_date(),
+            }),
+        ),
+        CashflowType::FloatingRateCoupon(coupon) => (
+            "FloatingRateCoupon",
+            serde_json::json!({
+                "index": coupon.market_index(),
+                "spread": coupon.spread(),
+                "day_counter": coupon.day_counter(),
+                "fixing": coupon.fixing(),
+                "notional": coupon.notional(),
+                "accrual_start_date": coupon.accrual_start_date(),
+                "accrual_end_date": coupon.accrual_end_date(),
+                "payment_date": coupon.payment_date(),
+            }),
+        ),
+        CashflowType::OptionEmbeddedCoupon(coupon) => (
+            "OptionEmbeddedCoupon",
+            serde_json::json!({
+                "index": coupon.market_index(),
+                "spread": coupon.spread(),
+                "payoff": coupon.payoff_ops(),
+                "day_counter": coupon.day_counter().map_err(qs_err)?,
+                "fixing": coupon.fixing(),
+                "notional": coupon.notional(),
+                "accrual_start_date": coupon.accrual_start_date(),
+                "accrual_end_date": coupon.accrual_end_date(),
+                "payment_date": coupon.payment_date(),
+            }),
+        ),
+        _ => {
+            return Err(crate::common::errors::invalid_value(
+                "Expected a native coupon cashflow",
+            ))
+        }
+    };
+    if terms["accrual_start_date"] == terms["accrual_end_date"] {
+        if let Some(fields) = terms.as_object_mut() {
+            for name in ["accrual_start_date", "accrual_end_date", "payment_date"] {
+                fields.remove(name);
+            }
+        }
+    }
+    Ok(serde_json::json!({coupon_kind: terms}))
+}
+
+impl_dict_protocol!(
     InterestRate,
     PayoffOps,
     FixedRateCoupon,

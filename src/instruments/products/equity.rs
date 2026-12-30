@@ -87,14 +87,12 @@ impl EquityForward {
     }
     #[getter]
     fn delivery_date(&self) -> crate::time::Date {
-        crate::time::Date {
-            inner: self.delivery_date,
-        }
+        crate::time::Date::from(self.delivery_date)
     }
 }
 
 contract_getters! { EquityForward, this, py;
-    market_index: crate::common::enums::MarketIndex => crate::common::enums::MarketIndex { inner: this.market_index.clone() };
+    market_index: crate::common::enums::MarketIndex => crate::common::enums::MarketIndex::from(this.market_index.clone());
     currency: crate::common::enums::Currency => this.currency.into();
     day_counter: crate::common::enums::DayCounter => this.day_counter.into();
 }
@@ -122,11 +120,11 @@ impl EquityForward {
 #[pyclass(module = "quantsupport", name = "EquityOption", extends = Instrument, from_py_object, subclass, dict, unsendable)]
 #[derive(Clone)]
 pub struct EquityOption {
-    pub identifier: String,
-    pub market_index: MarketIndex,
-    pub expiry_date: Date,
-    pub strike: Strike,
-    pub option_type: EuroOptionType,
+    identifier: String,
+    market_index: MarketIndex,
+    expiry_date: Date,
+    strike: Strike,
+    option_type: EuroOptionType,
 }
 
 impl EquityOption {
@@ -184,8 +182,8 @@ impl EquityOption {
 }
 
 contract_getters! { EquityOption, this, py;
-    market_index: crate::common::enums::MarketIndex => crate::common::enums::MarketIndex { inner: this.market_index.clone() };
-    expiry_date: crate::time::Date => crate::time::Date { inner: this.expiry_date };
+    market_index: crate::common::enums::MarketIndex => crate::common::enums::MarketIndex::from(this.market_index.clone());
+    expiry_date: crate::time::Date => crate::time::Date::from(this.expiry_date);
     strike: PyResult<Py<PyAny>> => pythonize::pythonize(py, &this.strike).map(Bound::unbind).map_err(qs_err);
     option_type: crate::common::enums::OptionType => this.option_type.into();
 }

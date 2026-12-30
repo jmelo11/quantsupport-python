@@ -87,4 +87,4 @@ impl BondPricingAnchorConfig {
     }
 }
 
-crate::common::representation::impl_dict_protocol!(BondPricingAnchorConfig);
+impl_dict_protocol!(BondPricingAnchorConfig);

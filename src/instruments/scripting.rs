@@ -111,4 +111,4 @@ impl ScriptedProduct {
     }
 }
 
-crate::common::representation::impl_dict_protocol!(ScriptedProduct);
+impl_dict_protocol!(ScriptedProduct);

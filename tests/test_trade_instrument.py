@@ -162,6 +162,27 @@ class TradeInstrumentTests(unittest.TestCase):
             start = row.payment_date
         self.assertAlmostEqual(balance, 0.0)
 
+    def test_subclass_preserves_native_portfolio_membership_and_pricing(self):
+        class DeskPortfolio(qs.Portfolio):
+            """A desk can carry extra data while retaining the native portfolio."""
+
+        portfolio = DeskPortfolio("DEPOSITS", currency=qs.Currency.USD)
+        self.assertEqual(len(portfolio), 0)
+        deposit = qs.FixedRateDeposit(
+            "DEPOSIT", "2026-02-24", "2027-02-24", 100_000, 0.04, "USD", "SOFR"
+        )
+        position = qs.Trade(deposit, "2026-02-24")
+        portfolio.add_trade(position)
+        portfolio.add_trade(position)
+        self.assertEqual(len(portfolio), 2)
+        with self.make_context() as context:
+            individual = context.evaluate(position).price
+            combined = context.evaluate(portfolio)
+        self.assertEqual(combined.identifier, "DEPOSITS")
+        self.assertAlmostEqual(combined.price, 2 * individual)
+        with self.assertRaises(qs.QuantSupportValueError):
+            DeskPortfolio("", currency="USD")
+
     def test_deposits_and_portfolios_use_standard_results(self):
         instrument = qs.FixedRateDeposit(
             "DEPOSIT", "2026-02-24", "2027-02-24", 100_000, 0.04, "USD", "SOFR"

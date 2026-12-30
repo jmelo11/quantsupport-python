@@ -66,7 +66,6 @@ macro_rules! impl_dict_protocol {
         }
     )+};
 }
-pub(crate) use impl_dict_protocol;
 
 /// Class-style fallback for services and utility namespaces without serialized state.
 macro_rules! impl_class_repr {
@@ -80,4 +79,3 @@ macro_rules! impl_class_repr {
         }
     )+};
 }
-pub(crate) use impl_class_repr;

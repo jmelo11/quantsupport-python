@@ -11,35 +11,35 @@ use crate::{
 use pyo3::prelude::*;
 use quantsupport::prelude::{
     BusinessDayConvention, Calendar, Compounding, ContingentClaim, Currency, Date,
-    DateGenerationRule, DayCounter, FixedRateBond as QsFixedRateBond, FixedRateBondTrade,
-    FixedRateDeposit as QsFixedRateDeposit, FixedRateDepositTrade,
-    FloatingRateNote as QsFloatingRateNote, FloatingRateNoteTrade, Frequency, IntoContingentClaims,
-    LegsProvider, MakeFixedRateBond, MakeFixedRateDeposit, MakeFloatingRateNote, MakeInstrument,
-    MarketIndex, PaymentStructure, RateDefinition, Recorded,
+    DateGenerationRule, DayCounter, Discountable, FixedRateBond as QsFixedRateBond,
+    FixedRateBondTrade, FixedRateDeposit as QsFixedRateDeposit, FixedRateDepositTrade,
+    FloatingRateNote as QsFloatingRateNote, FloatingRateNoteTrade, Frequency, Instrument as _,
+    IntoContingentClaims, LegsProvider, MakeFixedRateBond, MakeFixedRateDeposit,
+    MakeFloatingRateNote, MakeInstrument, MarketIndex, PaymentStructure, RateDefinition, Recorded,
 };
 
 /// A fixed-rate bullet (or amortizing) bond.
 #[pyclass(module = "quantsupport", name = "FixedRateBond", extends = Instrument, from_py_object, subclass, dict, unsendable)]
 #[derive(Clone)]
 pub struct FixedRateBond {
-    pub identifier: String,
-    pub start_date: Date,
-    pub maturity_date: Date,
-    pub notional: f64,
-    pub rate: f64,
-    pub currency: Currency,
-    pub discount_index: Option<MarketIndex>,
-    pub day_counter: DayCounter,
-    pub compounding: Compounding,
-    pub rate_frequency: Frequency,
-    pub payment_frequency: Frequency,
-    pub payment_structure: PaymentStructure,
-    pub calendar: Option<Calendar>,
-    pub business_day_convention: Option<BusinessDayConvention>,
-    pub date_generation_rule: Option<DateGenerationRule>,
-    pub end_of_month: Option<bool>,
-    pub first_coupon_date: Option<Date>,
-    pub next_to_last_coupon_date: Option<Date>,
+    identifier: String,
+    start_date: Date,
+    maturity_date: Date,
+    notional: f64,
+    rate: f64,
+    currency: Currency,
+    discount_index: Option<MarketIndex>,
+    day_counter: DayCounter,
+    compounding: Compounding,
+    rate_frequency: Frequency,
+    payment_frequency: Frequency,
+    payment_structure: PaymentStructure,
+    calendar: Option<Calendar>,
+    business_day_convention: Option<BusinessDayConvention>,
+    date_generation_rule: Option<DateGenerationRule>,
+    end_of_month: Option<bool>,
+    first_coupon_date: Option<Date>,
+    next_to_last_coupon_date: Option<Date>,
 }
 
 macro_rules! build_fixed_rate_bond_instrument {
@@ -227,44 +227,44 @@ impl FixedRateBond {
 }
 
 contract_getters! { FixedRateBond, this, py;
-    start_date: crate::time::Date => crate::time::Date { inner: this.start_date };
-    maturity_date: crate::time::Date => crate::time::Date { inner: this.maturity_date };
+    start_date: crate::time::Date => crate::time::Date::from(this.start_date);
+    maturity_date: crate::time::Date => crate::time::Date::from(this.maturity_date);
     notional: f64 => this.notional;
     rate: f64 => this.rate;
     currency: crate::common::enums::Currency => this.currency.into();
-    discount_index: Option<crate::common::enums::MarketIndex> => this.discount_index.clone().map(|value| crate::common::enums::MarketIndex { inner: value.clone() });
+    discount_index: Option<crate::common::enums::MarketIndex> => this.discount_index.clone().map(crate::common::enums::MarketIndex::from);
     day_counter: crate::common::enums::DayCounter => this.day_counter.into();
     compounding: crate::common::enums::Compounding => this.compounding.into();
     rate_frequency: crate::common::enums::Frequency => this.rate_frequency.into();
     payment_frequency: crate::common::enums::Frequency => this.payment_frequency.into();
     payment_structure: crate::common::enums::PaymentStructure => this.payment_structure.into();
-    calendar: Option<crate::time::Calendar> => this.calendar.clone().map(|value| crate::time::Calendar { inner: value.clone() });
+    calendar: Option<crate::time::Calendar> => this.calendar.clone().map(crate::time::Calendar::from);
     business_day_convention: Option<crate::common::enums::BusinessDayConvention> => this.business_day_convention.map(|value| value.into());
     date_generation_rule: Option<crate::common::enums::DateGenerationRule> => this.date_generation_rule.map(|value| value.into());
     end_of_month: Option<bool> => this.end_of_month;
-    first_coupon_date: Option<crate::time::Date> => this.first_coupon_date.map(|value| crate::time::Date { inner: value });
-    next_to_last_coupon_date: Option<crate::time::Date> => this.next_to_last_coupon_date.map(|inner| crate::time::Date { inner });
+    first_coupon_date: Option<crate::time::Date> => this.first_coupon_date.map(crate::time::Date::from);
+    next_to_last_coupon_date: Option<crate::time::Date> => this.next_to_last_coupon_date.map(crate::time::Date::from);
 }
 
 /// A floating-rate note.
 #[pyclass(module = "quantsupport", name = "FloatingRateNote", extends = Instrument, from_py_object, subclass, dict, unsendable)]
 #[derive(Clone)]
 pub struct FloatingRateNote {
-    pub identifier: String,
-    pub start_date: Date,
-    pub maturity_date: Date,
-    pub notional: f64,
-    pub spread: f64,
-    pub forward_index: MarketIndex,
-    pub currency: Currency,
-    pub payment_frequency: Frequency,
-    pub payment_structure: PaymentStructure,
-    pub calendar: Option<Calendar>,
-    pub business_day_convention: Option<BusinessDayConvention>,
-    pub date_generation_rule: Option<DateGenerationRule>,
-    pub end_of_month: Option<bool>,
-    pub first_coupon_date: Option<Date>,
-    pub next_to_last_coupon_date: Option<Date>,
+    identifier: String,
+    start_date: Date,
+    maturity_date: Date,
+    notional: f64,
+    spread: f64,
+    forward_index: MarketIndex,
+    currency: Currency,
+    payment_frequency: Frequency,
+    payment_structure: PaymentStructure,
+    calendar: Option<Calendar>,
+    business_day_convention: Option<BusinessDayConvention>,
+    date_generation_rule: Option<DateGenerationRule>,
+    end_of_month: Option<bool>,
+    first_coupon_date: Option<Date>,
+    next_to_last_coupon_date: Option<Date>,
 }
 
 macro_rules! build_frn_instrument {
@@ -398,20 +398,20 @@ impl FloatingRateNote {
 }
 
 contract_getters! { FloatingRateNote, this, py;
-    start_date: crate::time::Date => crate::time::Date { inner: this.start_date };
-    maturity_date: crate::time::Date => crate::time::Date { inner: this.maturity_date };
+    start_date: crate::time::Date => crate::time::Date::from(this.start_date);
+    maturity_date: crate::time::Date => crate::time::Date::from(this.maturity_date);
     notional: f64 => this.notional;
     spread: f64 => this.spread;
-    forward_index: crate::common::enums::MarketIndex => crate::common::enums::MarketIndex { inner: this.forward_index.clone() };
+    forward_index: crate::common::enums::MarketIndex => crate::common::enums::MarketIndex::from(this.forward_index.clone());
     currency: crate::common::enums::Currency => this.currency.into();
     payment_frequency: crate::common::enums::Frequency => this.payment_frequency.into();
     payment_structure: crate::common::enums::PaymentStructure => this.payment_structure.into();
-    calendar: Option<crate::time::Calendar> => this.calendar.clone().map(|inner| crate::time::Calendar { inner });
+    calendar: Option<crate::time::Calendar> => this.calendar.clone().map(crate::time::Calendar::from);
     business_day_convention: Option<crate::common::enums::BusinessDayConvention> => this.business_day_convention.map(Into::into);
     date_generation_rule: Option<crate::common::enums::DateGenerationRule> => this.date_generation_rule.map(Into::into);
     end_of_month: Option<bool> => this.end_of_month;
-    first_coupon_date: Option<crate::time::Date> => this.first_coupon_date.map(|inner| crate::time::Date { inner });
-    next_to_last_coupon_date: Option<crate::time::Date> => this.next_to_last_coupon_date.map(|inner| crate::time::Date { inner });
+    first_coupon_date: Option<crate::time::Date> => this.first_coupon_date.map(crate::time::Date::from);
+    next_to_last_coupon_date: Option<crate::time::Date> => this.next_to_last_coupon_date.map(crate::time::Date::from);
 
 }
 
@@ -440,16 +440,16 @@ impl FloatingRateNote {
 #[pyclass(module = "quantsupport", name = "FixedRateDeposit", extends = Instrument, from_py_object, subclass, dict, unsendable)]
 #[derive(Clone)]
 pub struct FixedRateDeposit {
-    pub identifier: String,
-    pub start_date: Date,
-    pub maturity_date: Date,
-    pub notional: f64,
-    pub rate: f64,
-    pub currency: Currency,
-    pub discount_index: Option<MarketIndex>,
-    pub day_counter: DayCounter,
-    pub compounding: Compounding,
-    pub rate_frequency: Frequency,
+    identifier: String,
+    start_date: Date,
+    maturity_date: Date,
+    notional: f64,
+    rate: f64,
+    currency: Currency,
+    discount_index: Option<MarketIndex>,
+    day_counter: DayCounter,
+    compounding: Compounding,
+    rate_frequency: Frequency,
 }
 
 macro_rules! build_deposit_instrument {
@@ -474,6 +474,30 @@ macro_rules! build_deposit_instrument {
 }
 
 impl FixedRateDeposit {
+    /// Retain the accepted deposit terms without a pricing context or a date roll.
+    pub fn from_issued(trade: &FixedRateDepositTrade<f64>) -> PyResult<PyClassInitializer<Self>> {
+        use quantsupport::prelude::Trade as _;
+        let deposit = trade.instrument();
+        let rate = deposit
+            .rate()
+            .ok_or_else(|| crate::common::errors::invalid_value("Issued deposit has no rate"))?;
+        let identifier = deposit.identifier();
+        Ok(
+            PyClassInitializer::from(Instrument::new(identifier.clone())).add_subclass(Self {
+                identifier,
+                start_date: deposit.start_date(),
+                maturity_date: deposit.maturity_date(),
+                notional: trade.notional(),
+                rate: rate.rate(),
+                currency: deposit.currency(),
+                discount_index: deposit.discount_index(),
+                day_counter: rate.day_counter(),
+                compounding: rate.compounding(),
+                rate_frequency: rate.frequency(),
+            }),
+        )
+    }
+
     /// Builds an AD-enabled trade for pricing.
     pub fn build_trade_dual(&self, position: &Trade) -> PyResult<FixedRateDepositTrade<Recorded>> {
         let instrument: QsFixedRateDeposit<Recorded> =
@@ -557,12 +581,12 @@ impl FixedRateDeposit {
 }
 
 contract_getters! { FixedRateDeposit, this, py;
-    start_date: crate::time::Date => crate::time::Date { inner: this.start_date };
-    maturity_date: crate::time::Date => crate::time::Date { inner: this.maturity_date };
+    start_date: crate::time::Date => crate::time::Date::from(this.start_date);
+    maturity_date: crate::time::Date => crate::time::Date::from(this.maturity_date);
     notional: f64 => this.notional;
     rate: f64 => this.rate;
     currency: crate::common::enums::Currency => this.currency.into();
-    discount_index: Option<crate::common::enums::MarketIndex> => this.discount_index.clone().map(|value| crate::common::enums::MarketIndex { inner: value.clone() });
+    discount_index: Option<crate::common::enums::MarketIndex> => this.discount_index.clone().map(crate::common::enums::MarketIndex::from);
     day_counter: crate::common::enums::DayCounter => this.day_counter.into();
     compounding: crate::common::enums::Compounding => this.compounding.into();
     rate_frequency: crate::common::enums::Frequency => this.rate_frequency.into();

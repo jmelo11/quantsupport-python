@@ -20,19 +20,23 @@ use quantsupport::prelude::{
 #[pyclass(module = "quantsupport", name = "CapFloor", extends = Instrument, from_py_object, subclass, dict, unsendable)]
 #[derive(Clone)]
 pub struct CapFloorPy {
-    pub identifier: String,
-    pub start_date: Date,
-    pub maturity_date: Date,
-    pub strike: f64,
-    pub notional: f64,
-    pub market_index: MarketIndex,
-    pub currency: Currency,
-    pub cap_floor_type: CapFloorType,
-    pub frequency: Frequency,
-    pub day_counter: Option<DayCounter>,
+    identifier: String,
+    start_date: Date,
+    maturity_date: Date,
+    strike: f64,
+    notional: f64,
+    market_index: MarketIndex,
+    currency: Currency,
+    cap_floor_type: CapFloorType,
+    frequency: Frequency,
+    day_counter: Option<DayCounter>,
 }
 
 impl CapFloorPy {
+    pub const fn pricing_index(&self) -> &MarketIndex {
+        &self.market_index
+    }
+
     /// Builds the trade for pricing.
     pub fn build_trade(&self, position: &Trade) -> PyResult<CapFloorTrade> {
         let mut builder = MakeCapFloor::default()
@@ -116,11 +120,11 @@ impl CapFloorPy {
 }
 
 contract_getters! { CapFloorPy, this, py;
-    start_date: crate::time::Date => crate::time::Date { inner: this.start_date };
-    maturity_date: crate::time::Date => crate::time::Date { inner: this.maturity_date };
+    start_date: crate::time::Date => crate::time::Date::from(this.start_date);
+    maturity_date: crate::time::Date => crate::time::Date::from(this.maturity_date);
     strike: f64 => this.strike;
     notional: f64 => this.notional;
-    market_index: crate::common::enums::MarketIndex => crate::common::enums::MarketIndex { inner: this.market_index.clone() };
+    market_index: crate::common::enums::MarketIndex => crate::common::enums::MarketIndex::from(this.market_index.clone());
     currency: crate::common::enums::Currency => this.currency.into();
     cap_floor_type: crate::common::enums::CapFloorType => this.cap_floor_type.into();
     frequency: crate::common::enums::Frequency => this.frequency.into();
@@ -153,19 +157,23 @@ impl CapFloorPy {
 #[pyclass(module = "quantsupport", name = "CapletFloorlet", extends = Instrument, from_py_object, subclass, dict, unsendable)]
 #[derive(Clone)]
 pub struct CapletFloorletPy {
-    pub identifier: String,
-    pub market_index: MarketIndex,
-    pub currency: Currency,
-    pub fixing_date: Date,
-    pub start_accrual_date: Date,
-    pub end_accrual_date: Date,
-    pub payment_date: Date,
-    pub payoff_type: CapletFloorletType,
-    pub strike: Strike,
-    pub day_counter: Option<DayCounter>,
+    identifier: String,
+    market_index: MarketIndex,
+    currency: Currency,
+    fixing_date: Date,
+    start_accrual_date: Date,
+    end_accrual_date: Date,
+    payment_date: Date,
+    payoff_type: CapletFloorletType,
+    strike: Strike,
+    day_counter: Option<DayCounter>,
 }
 
 impl CapletFloorletPy {
+    pub const fn pricing_index(&self) -> &MarketIndex {
+        &self.market_index
+    }
+
     /// Builds the trade for pricing.
     pub fn build_trade(&self, position: &Trade) -> PyResult<CapletFloorletTrade> {
         let mut instrument = QsCapletFloorlet::new(
@@ -242,12 +250,12 @@ impl CapletFloorletPy {
 }
 
 contract_getters! { CapletFloorletPy, this, py;
-    market_index: crate::common::enums::MarketIndex => crate::common::enums::MarketIndex { inner: this.market_index.clone() };
+    market_index: crate::common::enums::MarketIndex => crate::common::enums::MarketIndex::from(this.market_index.clone());
     currency: crate::common::enums::Currency => this.currency.into();
-    fixing_date: crate::time::Date => crate::time::Date { inner: this.fixing_date };
-    start_accrual_date: crate::time::Date => crate::time::Date { inner: this.start_accrual_date };
-    end_accrual_date: crate::time::Date => crate::time::Date { inner: this.end_accrual_date };
-    payment_date: crate::time::Date => crate::time::Date { inner: this.payment_date };
+    fixing_date: crate::time::Date => crate::time::Date::from(this.fixing_date);
+    start_accrual_date: crate::time::Date => crate::time::Date::from(this.start_accrual_date);
+    end_accrual_date: crate::time::Date => crate::time::Date::from(this.end_accrual_date);
+    payment_date: crate::time::Date => crate::time::Date::from(this.payment_date);
     payoff_type: crate::common::enums::CapletFloorletType => this.payoff_type.into();
     strike: PyResult<Py<PyAny>> => pythonize::pythonize(py, &this.strike).map(Bound::unbind).map_err(qs_err);
     day_counter: Option<crate::common::enums::DayCounter> => this.day_counter.map(Into::into);
@@ -285,7 +293,7 @@ pub struct EuropeanSwaption {
     strike: f64,
     notional: f64,
     currency: Currency,
-    pub market_index: MarketIndex,
+    market_index: MarketIndex,
     swaption_type: quantsupport::prelude::SwaptionType,
     day_counter: DayCounter,
     compounding: Compounding,
@@ -295,6 +303,10 @@ pub struct EuropeanSwaption {
     calendar: Option<Calendar>,
 }
 impl EuropeanSwaption {
+    pub const fn pricing_index(&self) -> &MarketIndex {
+        &self.market_index
+    }
+
     pub fn build_trade_dual(
         &self,
         position: &Trade,
@@ -416,27 +428,23 @@ impl EuropeanSwaption {
     }
     #[getter]
     fn expiry_date(&self) -> crate::time::Date {
-        crate::time::Date {
-            inner: self.expiry_date,
-        }
+        crate::time::Date::from(self.expiry_date)
     }
     #[getter]
     fn maturity_date(&self) -> crate::time::Date {
-        crate::time::Date {
-            inner: self.maturity_date,
-        }
+        crate::time::Date::from(self.maturity_date)
     }
 }
 
 contract_getters! { EuropeanSwaption, this, py;
     currency: crate::common::enums::Currency => this.currency.into();
-    market_index: crate::common::enums::MarketIndex => crate::common::enums::MarketIndex { inner: this.market_index.clone() };
+    market_index: crate::common::enums::MarketIndex => crate::common::enums::MarketIndex::from(this.market_index.clone());
     day_counter: crate::common::enums::DayCounter => this.day_counter.into();
     compounding: crate::common::enums::Compounding => this.compounding.into();
     rate_frequency: crate::common::enums::Frequency => this.rate_frequency.into();
     fixed_leg_frequency: crate::common::enums::Frequency => this.fixed_leg_frequency.into();
     floating_leg_frequency: crate::common::enums::Frequency => this.floating_leg_frequency.into();
-    calendar: Option<crate::time::Calendar> => this.calendar.clone().map(|value| crate::time::Calendar { inner: value.clone() });
+    calendar: Option<crate::time::Calendar> => this.calendar.clone().map(crate::time::Calendar::from);
 }
 
 #[pymethods]

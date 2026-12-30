@@ -65,9 +65,7 @@ impl SingleCurveCSADiscountPolicy {
     }
     #[getter]
     fn collateral_index(&self) -> crate::common::enums::MarketIndex {
-        crate::common::enums::MarketIndex {
-            inner: self.collateral_index.clone(),
-        }
+        crate::common::enums::MarketIndex::from(self.collateral_index.clone())
     }
     fn to_dict<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         pythonize::pythonize(py, &serde_json::json!({"collateral_currency": self.collateral_currency, "collateral_index": self.collateral_index})).map_err(qs_err)
@@ -142,7 +140,4 @@ impl FixedIncomeDiscountPolicy {
     }
 }
 
-crate::common::representation::impl_dict_protocol!(
-    SingleCurveCSADiscountPolicy,
-    FixedIncomeDiscountPolicy
-);
+impl_dict_protocol!(SingleCurveCSADiscountPolicy, FixedIncomeDiscountPolicy);

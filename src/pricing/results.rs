@@ -228,7 +228,7 @@ pub struct EvaluationResults {
 }
 
 impl EvaluationResults {
-    pub(crate) fn to_qs(&self) -> PyResult<QsEvaluationResults> {
+    pub fn to_qs(&self) -> PyResult<QsEvaluationResults> {
         let mut result = QsEvaluationResults::new(self.evaluation_date, self.identifier.clone());
         if let Some(value) = self.price {
             result = result.with_price(value);
@@ -364,9 +364,7 @@ impl EvaluationResults {
     /// Reference or as-of date of the evaluation.
     #[getter]
     fn evaluation_date(&self) -> crate::time::Date {
-        crate::time::Date {
-            inner: self.evaluation_date,
-        }
+        crate::time::Date::from(self.evaluation_date)
     }
 
     /// Evaluated instrument identifier.

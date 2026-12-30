@@ -2,18 +2,18 @@
 
 use pyo3::{pyclass, pymethods, Bound, PyAny, PyResult, Python};
 use quantsupport::prelude::{
-    LoanRepaymentStructure as QsLoanRepaymentStructure,
+    LoanRepaymentStructure as QsLoanRepaymentStructure, PrepaymentModel as _,
     PrepaymentModelConfiguration as QsPrepaymentModelConfiguration,
 };
 
-use crate::common::conversion::{extract_date, from_py};
+use crate::common::conversion::{extract_date, from_py, qs_err};
 
 /// French amortization, bullet repayment, or a residual balloon.
 #[pyclass(module = "quantsupport", frozen, from_py_object)]
 #[derive(Clone)]
 pub struct LoanRepaymentStructure {
     /// Native principal amortization terms serialized by the Python wrapper.
-    pub inner: QsLoanRepaymentStructure,
+    inner: QsLoanRepaymentStructure,
 }
 
 #[pymethods]
@@ -40,23 +40,42 @@ impl LoanRepaymentStructure {
 
     /// French instalments with a residual fraction of original principal.
     ///
-    /// ``residual_fraction`` must be finite and in [0, 1] when constructing a Loan;
+    /// ``residual_fraction`` must be finite and in [0, 1]. A value of
     /// 0.25 reserves 25% of original principal for maturity. Prepayment reduces
     /// the expected balloon proportionally without changing the contract.
+    ///
+    /// Raises
+    /// ------
+    /// QuantSupportValueError
+    ///     The residual fraction is nonfinite or lies outside [0, 1].
     #[staticmethod]
-    fn balloon(residual_fraction: f64) -> Self {
-        Self {
-            inner: QsLoanRepaymentStructure::Balloon { residual_fraction },
-        }
+    fn balloon(residual_fraction: f64) -> PyResult<Self> {
+        let inner = QsLoanRepaymentStructure::Balloon { residual_fraction };
+        inner.validate_parameters().map_err(qs_err)?;
+        Ok(Self { inner })
     }
 }
 
-/// Conditional prepayment model; annual CPR values are decimal fractions.
+/// Describe early repayment of principal in loan valuation and balance sheet simulation.
+///
+/// A conditional prepayment rate (CPR) is the annual share of surviving
+/// principal expected to repay early. The interval fraction applies after
+/// scheduled amortization. With 100,000 outstanding, 20,000 due and a
+/// conditional interval fraction of 10%, the borrower prepays 8,000 and
+/// 72,000 remains. Future instalments shrink with the remaining balance.
+///
+/// A loan uses its assumption on coupon dates. A portfolio can override
+/// it for all existing and newly issued loans with a common review
+/// calendar and exposure day count via Portfolio.set_prepayment_model.
+///
+/// Rates are annual decimals. For example, 0.19 means 19% annual CPR,
+/// which gives a 10% conditional repayment over half a year. Factories
+/// and from_dict raise QuantSupportValueError for invalid assumptions.
 #[pyclass(module = "quantsupport", frozen, from_py_object)]
 #[derive(Clone)]
 pub struct PrepaymentModelConfiguration {
     /// Native annual CPR parameters serialized by the Python wrapper.
-    pub inner: QsPrepaymentModelConfiguration,
+    inner: QsPrepaymentModelConfiguration,
 }
 
 #[pymethods]
@@ -69,68 +88,113 @@ impl PrepaymentModelConfiguration {
         }
     }
 
-    /// Constant annual conditional prepayment rate.
+    /// Apply a constant annual conditional prepayment rate to surviving principal.
     ///
-    /// ``cpr`` is a decimal fraction in [0, 1], validated when constructing a Loan.
-    /// After scheduled principal, the pricer applies ``1 - (1 - cpr)**year_fraction``
-    /// to the balance. A full month uses 1/12 of a year. Other intervals use
-    /// the coupon's contractual accrual fraction.
+    /// For an exposure of t years the fraction is 1 - (1 - cpr)**t.
+    /// A portfolio override measures exposure with its specified day count.
+    ///
+    /// Parameters
+    /// ----------
+    /// cpr : float
+    ///     Annual conditional prepayment rate as a finite decimal fraction
+    ///     in [0, 1]. The factory checks it immediately. Interval prepayment
+    ///     probability is 1 - (1 - cpr)**year_fraction. At loan level one
+    ///     full month uses 1/12 of a year. Other intervals use the
+    ///     coupon's accrual fraction.
+    ///
+    /// Returns
+    /// -------
+    /// PrepaymentModelConfiguration
+    ///     Constant annual CPR applied after scheduled principal payments.
+    ///
+    /// Raises
+    /// ------
+    /// QuantSupportValueError
+    ///     The annual CPR is nonfinite or lies outside [0, 1].
     #[staticmethod]
-    fn constant_annual_cpr(cpr: f64) -> Self {
-        Self {
-            inner: QsPrepaymentModelConfiguration::CPR(cpr),
-        }
+    fn constant_annual_cpr(cpr: f64) -> PyResult<Self> {
+        let inner = QsPrepaymentModelConfiguration::constant_cpr(cpr).map_err(qs_err)?;
+        Ok(Self { inner })
     }
 
     /// Dated annual CPRs, supplied as (effective_date, cpr) pairs.
     ///
-    /// Dates must increase strictly and CPRs must lie in [0, 1] when constructing
-    /// a Loan. Uses the latest point at/before the prepayment interval's start,
-    /// zero before the first point, and the last CPR after the final point.
+    /// Supply at least one pair with strictly increasing dates and annual
+    /// decimal CPRs in [0, 1]. Each interval uses the most recent rate at its
+    /// start. CPR is zero before the first date and flat after the final date.
+    /// A change during an interval first affects the next interval.
+    ///
+    /// Raises
+    /// ------
+    /// QuantSupportValueError
+    ///     A rate is invalid, the curve is empty or dates fail to increase strictly.
     #[staticmethod]
     fn dated_annual_cpr(points: Vec<(Bound<'_, PyAny>, f64)>) -> PyResult<Self> {
         let points = points
             .into_iter()
             .map(|(date, cpr)| Ok((extract_date(&date)?, cpr)))
             .collect::<PyResult<Vec<_>>>()?;
-        Ok(Self {
-            inner: QsPrepaymentModelConfiguration::CPRCurve(points),
-        })
+        let inner = QsPrepaymentModelConfiguration::dated_cpr(points).map_err(qs_err)?;
+        Ok(Self { inner })
     }
 
-    /// CPR driven by the positive coupon-minus-refinancing-benchmark incentive.
+    /// Increase the annual CPR when refinancing offers a cheaper rate.
     ///
-    /// Annual CPR is ``min(maximum_cpr, base_cpr + incentive_multiplier *
-    /// max(contractual_coupon_rate - refinancing_benchmark_rate, 0))``.
-    /// Rates are decimals; the multiplier is nonnegative and
-    /// ``0 <= base_cpr <= maximum_cpr <= 1``. Validation occurs
-    /// when constructing a Loan. Set refinancing_benchmark_index in the context's
-    /// Loan PricerConfiguration; its AD dependencies enter sensitivities.
+    /// With a 5% loan coupon, a 3% benchmark, multiplier two and base CPR
+    /// of 4%, annual CPR rises to 8% if the cap permits it. Set the index
+    /// with refinancing_benchmark_index in a loan pricing configuration.
+    ///
+    /// Use min(maximum_cpr, base_cpr + incentive_multiplier * max(coupon - benchmark, 0)).
+    /// The multiplier is nonnegative and 0 <= base_cpr <= maximum_cpr <= 1.
+    ///
+    /// Raises
+    /// ------
+    /// QuantSupportValueError
+    ///     The rates or multiplier are invalid or the base exceeds the cap.
     #[staticmethod]
-    fn refinancing_incentive(base_cpr: f64, incentive_multiplier: f64, maximum_cpr: f64) -> Self {
-        Self {
-            inner: QsPrepaymentModelConfiguration::Refinancing {
-                base_cpr,
-                incentive_multiplier,
-                maximum_cpr,
-            },
-        }
+    fn refinancing_incentive(
+        base_cpr: f64,
+        incentive_multiplier: f64,
+        maximum_cpr: f64,
+    ) -> PyResult<Self> {
+        let inner = QsPrepaymentModelConfiguration::refinancing_incentive(
+            base_cpr,
+            incentive_multiplier,
+            maximum_cpr,
+        )
+        .map_err(qs_err)?;
+        Ok(Self { inner })
     }
 }
 
 macro_rules! serialized_terms {
     ($name:ident, $native:ty, $label:literal) => {
+        impl $name {
+            /// Read the same economic terms from signed contracts, templates and dictionaries.
+            /// The native implementation checks its own constraints before use.
+            pub fn extract_native_terms(obj: &Bound<'_, PyAny>) -> PyResult<$native> {
+                let terms = from_py::<$native>(obj, $label)?;
+                terms.validate_parameters().map_err(qs_err)?;
+                Ok(terms)
+            }
+
+            /// Borrow the native assumption for projection or loan pricing.
+            pub const fn native(&self) -> &$native {
+                &self.inner
+            }
+        }
+
         #[pymethods]
         impl $name {
             /// Loads the native JSON-compatible representation.
             ///
             /// Accepts tagged dictionaries and legacy unit-variant strings.
-            /// Deserializes terms; economic parameter constraints
-            /// are validated later when constructing a Loan.
+            /// The native model checks economic constraints immediately.
+            /// Invalid parameters raise QuantSupportValueError.
             #[staticmethod]
             fn from_dict(obj: &Bound<'_, PyAny>) -> PyResult<Self> {
                 Ok(Self {
-                    inner: from_py::<$native>(obj, $label)?,
+                    inner: Self::extract_native_terms(obj)?,
                 })
             }
 
@@ -157,7 +221,4 @@ serialized_terms!(
     "prepayment"
 );
 
-crate::common::representation::impl_dict_protocol!(
-    LoanRepaymentStructure,
-    PrepaymentModelConfiguration
-);
+impl_dict_protocol!(LoanRepaymentStructure, PrepaymentModelConfiguration);

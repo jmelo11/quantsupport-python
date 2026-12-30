@@ -96,9 +96,7 @@ impl ZeroRateRisk {
     /// Curve whose zero rates receive risk.
     #[getter]
     fn market_index(&self) -> enums::MarketIndex {
-        enums::MarketIndex {
-            inner: self.index.clone(),
-        }
+        enums::MarketIndex::from(self.index.clone())
     }
 
     /// Explicit grid, or None for future curve nodes. Returns a copy.
@@ -106,7 +104,7 @@ impl ZeroRateRisk {
     fn dates(&self) -> Option<Vec<Date>> {
         self.dates
             .as_ref()
-            .map(|dates| dates.iter().map(|inner| Date { inner: *inner }).collect())
+            .map(|dates| dates.iter().map(|inner| Date::from(*inner)).collect())
     }
 
     /// Day count used to quote the zero rates.
@@ -200,11 +198,15 @@ impl RiskContext {
 
 /// The active source market with an optional, matching risk projection.
 pub struct ContextMarketView<'a> {
-    pub base: MarketView<'a>,
-    pub risk: Option<Cow<'a, QsRiskContext<'static>>>,
+    base: MarketView<'a>,
+    risk: Option<Cow<'a, QsRiskContext<'static>>>,
 }
 
-impl ContextMarketView<'_> {
+impl<'a> ContextMarketView<'a> {
+    pub const fn new(base: MarketView<'a>, risk: Option<Cow<'a, QsRiskContext<'static>>>) -> Self {
+        Self { base, risk }
+    }
+
     fn projection(&self) -> PyResult<&QsRiskContext<'static>> {
         self.risk
             .as_deref()

@@ -229,32 +229,32 @@ def _initialize(QuantSupportError):
     class QuantSupportTypeError(QuantSupportError, TypeError):
         """An input has an incompatible type; also catchable as TypeError."""
 
-        __module__ = "quantsupport"
+        __module__ = QuantSupportError.__module__
 
     class QuantSupportValueError(QuantSupportError, ValueError):
         """An input has an invalid value; also catchable as ValueError."""
 
-        __module__ = "quantsupport"
+        __module__ = QuantSupportError.__module__
 
     class QuantSupportStateError(QuantSupportError, RuntimeError):
         """An operation cannot run in the current state; also a RuntimeError."""
 
-        __module__ = "quantsupport"
+        __module__ = QuantSupportError.__module__
 
     class UnresolvedProductErr(QuantSupportStateError):
         """Construction requires an explicit reference date or market observation."""
 
-        __module__ = "quantsupport"
+        __module__ = QuantSupportError.__module__
 
     class QuantSupportIOError(QuantSupportError, OSError):
         """An I/O operation failed; also catchable as OSError."""
 
-        __module__ = "quantsupport"
+        __module__ = QuantSupportError.__module__
 
     class QuantSupportNotImplementedError(QuantSupportError, NotImplementedError):
         """The requested operation is not implemented; also a NotImplementedError."""
 
-        __module__ = "quantsupport"
+        __module__ = QuantSupportError.__module__
 
     def _make_error(
         message,
@@ -408,7 +408,7 @@ def _initialize(QuantSupportError):
         for cls in tuple(namespace.values()):
             if (
                 not isinstance(cls, type)
-                or cls.__module__ != "quantsupport"
+                or cls.__module__ != QuantSupportError.__module__
                 or issubclass(cls, Exception)
             ):
                 continue

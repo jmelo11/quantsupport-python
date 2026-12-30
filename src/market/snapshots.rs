@@ -88,9 +88,7 @@ impl SnapshotSelector {
     /// Requested observation instant as a library DateTime.
     #[getter]
     fn timestamp(&self) -> DateTime {
-        DateTime {
-            inner: self.inner.timestamp(),
-        }
+        DateTime::from(self.inner.timestamp())
     }
 
     #[getter]
@@ -142,24 +140,18 @@ impl MarketSnapshot {
     /// Matched observation instant as a library DateTime.
     #[getter]
     fn timestamp(&self) -> DateTime {
-        DateTime {
-            inner: self.inner.timestamp(),
-        }
+        DateTime::from(self.inner.timestamp())
     }
 
     /// Business reference date used when pricing this market.
     #[getter]
     fn reference_date(&self) -> crate::time::Date {
-        crate::time::Date {
-            inner: self.inner.quotes().reference_date(),
-        }
+        crate::time::Date::from(self.inner.quotes().reference_date())
     }
 
     #[getter]
     fn quotes(&self) -> QuoteStore {
-        QuoteStore {
-            inner: self.inner.quotes().clone(),
-        }
+        QuoteStore::from(self.inner.quotes().clone())
     }
 }
 
@@ -189,7 +181,7 @@ impl MarketSnapshotStore {
         self.inner
             .timestamps()
             .into_iter()
-            .map(|inner| DateTime { inner })
+            .map(DateTime::from)
             .collect()
     }
 
@@ -212,10 +204,7 @@ impl MarketSnapshotStore {
     ) -> PyResult<PricingContext> {
         let context = self
             .inner
-            .pricing_context(
-                &selector.inner,
-                fixings.map(|store| store.inner).unwrap_or_default(),
-            )
+            .pricing_context(&selector.inner, fixings.map(Into::into).unwrap_or_default())
             .map_err(qs_err)?
             .with_anchor_fixings(anchor_fixings);
         Ok(PricingContext::from_snapshot_context(
@@ -249,8 +238,4 @@ impl MarketSnapshotStore {
     }
 }
 
-crate::common::representation::impl_dict_protocol!(
-    SnapshotSelector,
-    MarketSnapshot,
-    MarketSnapshotStore
-);
+impl_dict_protocol!(SnapshotSelector, MarketSnapshot, MarketSnapshotStore);

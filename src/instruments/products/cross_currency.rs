@@ -20,19 +20,19 @@ use quantsupport::prelude::{
 #[pyclass(module = "quantsupport", name = "CrossCurrencySwap", extends = Instrument, from_py_object, subclass, dict, unsendable)]
 #[derive(Clone)]
 pub struct CrossCurrencySwap {
-    pub identifier: String,
-    pub start_date: Date,
-    pub maturity_date: Date,
-    pub domestic_notional: f64,
-    pub foreign_notional: f64,
-    pub domestic_spread: f64,
-    pub foreign_spread: f64,
-    pub domestic_currency: Currency,
-    pub foreign_currency: Currency,
-    pub domestic_market_index: MarketIndex,
-    pub foreign_market_index: MarketIndex,
-    pub domestic_leg_frequency: Frequency,
-    pub foreign_leg_frequency: Frequency,
+    identifier: String,
+    start_date: Date,
+    maturity_date: Date,
+    domestic_notional: f64,
+    foreign_notional: f64,
+    domestic_spread: f64,
+    foreign_spread: f64,
+    domestic_currency: Currency,
+    foreign_currency: Currency,
+    domestic_market_index: MarketIndex,
+    foreign_market_index: MarketIndex,
+    domestic_leg_frequency: Frequency,
+    foreign_leg_frequency: Frequency,
 }
 
 macro_rules! build_xccy_instrument {
@@ -162,16 +162,12 @@ impl CrossCurrencySwap {
 
     #[getter(start_date)]
     fn start_date_py(&self) -> crate::time::Date {
-        crate::time::Date {
-            inner: self.start_date,
-        }
+        crate::time::Date::from(self.start_date)
     }
 
     #[getter(maturity_date)]
     fn maturity_date_py(&self) -> crate::time::Date {
-        crate::time::Date {
-            inner: self.maturity_date,
-        }
+        crate::time::Date::from(self.maturity_date)
     }
 
     #[getter(domestic_currency)]
@@ -186,16 +182,12 @@ impl CrossCurrencySwap {
 
     #[getter(domestic_market_index)]
     fn domestic_market_index_py(&self) -> crate::common::enums::MarketIndex {
-        crate::common::enums::MarketIndex {
-            inner: self.domestic_market_index.clone(),
-        }
+        crate::common::enums::MarketIndex::from(self.domestic_market_index.clone())
     }
 
     #[getter(foreign_market_index)]
     fn foreign_market_index_py(&self) -> crate::common::enums::MarketIndex {
-        crate::common::enums::MarketIndex {
-            inner: self.foreign_market_index.clone(),
-        }
+        crate::common::enums::MarketIndex::from(self.foreign_market_index.clone())
     }
 }
 
@@ -238,21 +230,21 @@ impl CrossCurrencySwap {
 #[pyclass(module = "quantsupport", name = "FixFloatCrossCurrencySwap", extends = Instrument, from_py_object, subclass, dict, unsendable)]
 #[derive(Clone)]
 pub struct FixFloatCrossCurrencySwap {
-    pub identifier: String,
-    pub start_date: Date,
-    pub maturity_date: Date,
-    pub domestic_notional: f64,
-    pub foreign_notional: f64,
-    pub fixed_rate: f64,
-    pub spread: Option<f64>,
-    pub domestic_currency: Currency,
-    pub foreign_currency: Currency,
-    pub floating_index: MarketIndex,
-    pub day_counter: DayCounter,
-    pub compounding: Compounding,
-    pub rate_frequency: Frequency,
-    pub domestic_leg_frequency: Frequency,
-    pub foreign_leg_frequency: Frequency,
+    identifier: String,
+    start_date: Date,
+    maturity_date: Date,
+    domestic_notional: f64,
+    foreign_notional: f64,
+    fixed_rate: f64,
+    spread: Option<f64>,
+    domestic_currency: Currency,
+    foreign_currency: Currency,
+    floating_index: MarketIndex,
+    day_counter: DayCounter,
+    compounding: Compounding,
+    rate_frequency: Frequency,
+    domestic_leg_frequency: Frequency,
+    foreign_leg_frequency: Frequency,
 }
 
 macro_rules! build_fix_float_xccy_instrument {
@@ -402,15 +394,15 @@ impl FixFloatCrossCurrencySwap {
 }
 
 contract_getters! { FixFloatCrossCurrencySwap, this, py;
-    start_date: crate::time::Date => crate::time::Date { inner: this.start_date };
-    maturity_date: crate::time::Date => crate::time::Date { inner: this.maturity_date };
+    start_date: crate::time::Date => crate::time::Date::from(this.start_date);
+    maturity_date: crate::time::Date => crate::time::Date::from(this.maturity_date);
     domestic_notional: f64 => this.domestic_notional;
     foreign_notional: f64 => this.foreign_notional;
     fixed_rate: f64 => this.fixed_rate;
     spread: Option<f64> => this.spread;
     domestic_currency: crate::common::enums::Currency => this.domestic_currency.into();
     foreign_currency: crate::common::enums::Currency => this.foreign_currency.into();
-    floating_index: crate::common::enums::MarketIndex => crate::common::enums::MarketIndex { inner: this.floating_index.clone() };
+    floating_index: crate::common::enums::MarketIndex => crate::common::enums::MarketIndex::from(this.floating_index.clone());
     day_counter: crate::common::enums::DayCounter => this.day_counter.into();
     compounding: crate::common::enums::Compounding => this.compounding.into();
     rate_frequency: crate::common::enums::Frequency => this.rate_frequency.into();

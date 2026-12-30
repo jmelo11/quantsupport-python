@@ -24,7 +24,13 @@ use crate::{
 #[pyclass(module = "quantsupport", frozen, from_py_object)]
 #[derive(Clone)]
 pub struct ForwardMarketConfiguration {
-    pub inner: NativeConfiguration,
+    inner: NativeConfiguration,
+}
+
+impl ForwardMarketConfiguration {
+    pub const fn native(&self) -> &NativeConfiguration {
+        &self.inner
+    }
 }
 
 #[pymethods]
@@ -104,9 +110,7 @@ impl ForwardMarketConfiguration {
     /// Horizon evaluation date.
     #[getter]
     fn target_date(&self) -> Date {
-        Date {
-            inner: self.inner.target_date(),
-        }
+        Date::from(self.inner.target_date())
     }
 
     /// Returns a configuration with a different curve convention for one index.
@@ -129,4 +133,4 @@ impl ForwardMarketConfiguration {
     }
 }
 
-crate::common::representation::impl_dict_protocol!(ForwardMarketConfiguration);
+impl_dict_protocol!(ForwardMarketConfiguration);

@@ -21,9 +21,11 @@ use quantsupport::{
 use crate::{
     common::conversion::{
         extract_business_day_convention, extract_calendar, extract_date, extract_market_index,
-        extract_period, from_py, qs_err,
+        extract_period, qs_err,
     },
-    instruments::{coupons::CouponDefinition, products::CallScheduleEntry as PyCallScheduleEntry},
+    instruments::{
+        coupons::extract_coupons, loan_terms, products::CallScheduleEntry as PyCallScheduleEntry,
+    },
     pricing::context::PricingContext,
 };
 
@@ -161,6 +163,10 @@ fn resolve_date(
 }
 
 impl MakeInstrument {
+    pub fn kind(&self) -> &str {
+        &self.kind
+    }
+
     fn unresolved_inputs(&self, py: Python<'_>) -> PyResult<Vec<String>> {
         let parameters = self.parameters.bind(py);
         let mut missing = Vec::new();
@@ -195,20 +201,19 @@ impl MakeInstrument {
             let repayment = parameters
                 .get_item("repayment")?
                 .filter(|value| !value.is_none())
-                .map(|value| from_py::<LoanRepaymentStructure>(&value, "loan repayment"))
+                .map(|value| loan_terms::LoanRepaymentStructure::extract_native_terms(&value))
                 .transpose()?;
             if !matches!(repayment, Some(LoanRepaymentStructure::Bullet)) {
                 if let Some(coupons) = parameters
                     .get_item("coupons")?
                     .filter(|value| !value.is_none())
                 {
-                    let coupons = CouponDefinition::list_from_py(&coupons, "Loan.coupons")?;
-                    let needs_observation =
-                        coupons.first().is_some_and(|coupon| match &coupon.inner {
-                            CashflowType::FloatingRateCoupon(coupon) => coupon.fixing().is_none(),
-                            CashflowType::OptionEmbeddedCoupon(coupon) => coupon.fixing().is_none(),
-                            _ => false,
-                        });
+                    let coupons = extract_coupons(&coupons, "Loan.coupons")?;
+                    let needs_observation = coupons.first().is_some_and(|coupon| match coupon {
+                        CashflowType::FloatingRateCoupon(coupon) => coupon.fixing().is_none(),
+                        CashflowType::OptionEmbeddedCoupon(coupon) => coupon.fixing().is_none(),
+                        _ => false,
+                    });
                     if needs_observation {
                         missing.push("an initial floating coupon observation (or an explicit amortization_rate or first coupon fixing)".into());
                     }
@@ -323,7 +328,7 @@ impl MakeInstrument {
                     CallScheduleEntry::new(date, strike)
                 };
                 inner.validate().map_err(qs_err)?;
-                calls.push(Py::new(py, PyCallScheduleEntry { inner })?);
+                calls.push(Py::new(py, PyCallScheduleEntry::from(inner))?);
             }
             parameters.set_item("call_schedule", calls)?;
             parameters.del_item("call_schedule_tenors")?;
@@ -345,7 +350,7 @@ impl MakeInstrument {
                     rate,
                 ));
             }
-            let configuration = PrepaymentModelConfiguration::CPRCurve(values);
+            let configuration = PrepaymentModelConfiguration::dated_cpr(values).map_err(qs_err)?;
             parameters.set_item(
                 "prepayment",
                 pythonize::pythonize(py, &configuration).map_err(qs_err)?,
@@ -570,7 +575,7 @@ impl MakeInstrument {
     }
 
     /// Returns a copy of the maker's construction parameters.
-    fn to_dict<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+    pub fn to_dict<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         copy_parameters(self.parameters.bind(py))
     }
 }
@@ -590,4 +595,4 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     Ok(())
 }
 
-crate::common::representation::impl_dict_protocol!(MakeInstrument);
+impl_dict_protocol!(MakeInstrument);

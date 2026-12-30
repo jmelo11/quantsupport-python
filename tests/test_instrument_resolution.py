@@ -145,10 +145,14 @@ class InstrumentConstructionTests(unittest.TestCase):
         fixings.add("EURIBOR12m", "2026-02-24", 0.10)
         with build_pricing_context() as today:
             today.fixings = fixings
-            first = maker.build_using(today).amortization_rate
+            self.assertAlmostEqual(maker.build_using(today).amortization_rate, 0.11, places=8)
+            today.anchor_fixings = False
+            forecast = maker.build_using(today).amortization_rate
+            self.assertNotAlmostEqual(forecast, 0.11, places=8)
             today.fixings = qs.FixingStore()
+            today.anchor_fixings = True
             self.assertAlmostEqual(
-                maker.build_using(today).amortization_rate, first, places=8
+                maker.build_using(today).amortization_rate, forecast, places=8
             )
         with build_pricing_context(reference="2026-03-10") as historical:
             with self.assertRaisesRegex(qs.QuantSupportError, "fixing"):

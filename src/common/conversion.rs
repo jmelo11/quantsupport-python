@@ -141,12 +141,12 @@ fn serde_input<'py>(obj: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
         PaymentStructure
     );
     if let Ok(index) = obj.extract::<crate::common::enums::MarketIndex>() {
-        return pythonize::pythonize(obj.py(), &index.inner).map_err(qs_err);
+        return pythonize::pythonize(obj.py(), index.native()).map_err(qs_err);
     }
     macro_rules! loan_terms_input {
         ($($name:ident),+ $(,)?) => { $(
             if let Ok(value) = obj.extract::<crate::instruments::loan_terms::$name>() {
-                return pythonize::pythonize(obj.py(), &value.inner).map_err(qs_err);
+                return pythonize::pythonize(obj.py(), value.native()).map_err(qs_err);
             }
         )+ };
     }
@@ -158,10 +158,10 @@ fn serde_input<'py>(obj: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
         return obj.str().map(Bound::into_any);
     }
     if let Ok(curve) = obj.extract::<crate::market::curves::ZeroRateTermStructure>() {
-        return pythonize::pythonize(obj.py(), &curve.inner).map_err(qs_err);
+        return pythonize::pythonize(obj.py(), curve.curve()).map_err(qs_err);
     }
     if let Ok(curve) = obj.extract::<crate::market::curves::TenorBasedZeroRateTermStructure>() {
-        return pythonize::pythonize(obj.py(), curve.inner.curve()).map_err(qs_err);
+        return pythonize::pythonize(obj.py(), curve.curve()).map_err(qs_err);
     }
     if let Ok(dictionary) = obj.cast::<PyDict>() {
         let result = PyDict::new(obj.py());
@@ -345,7 +345,7 @@ pub fn extract_strike(obj: &Bound<'_, PyAny>) -> PyResult<Strike> {
 /// string (e.g. `"SOFR"`).
 pub fn extract_market_index(obj: &Bound<'_, PyAny>) -> PyResult<MarketIndex> {
     if let Ok(v) = obj.extract::<crate::common::enums::MarketIndex>() {
-        return Ok(v.inner);
+        return Ok(v.into());
     }
     if let Ok(s) = obj.extract::<String>() {
         return parse_str_enum(&s, "market index");
@@ -364,7 +364,7 @@ pub fn extract_market_index(obj: &Bound<'_, PyAny>) -> PyResult<MarketIndex> {
 /// or a `datetime.date`.
 pub fn extract_date(obj: &Bound<'_, PyAny>) -> PyResult<Date> {
     if let Ok(d) = obj.extract::<crate::time::Date>() {
-        return Ok(d.inner);
+        return Ok(d.into());
     }
     if let Ok(s) = obj.extract::<String>() {
         return Date::from_str(&s, "%Y-%m-%d").map_err(qs_err);
@@ -387,7 +387,7 @@ pub fn extract_date(obj: &Bound<'_, PyAny>) -> PyResult<Date> {
 /// Extracts a `Period` from a `Period` object or a string like `"5Y"`.
 pub fn extract_period(obj: &Bound<'_, PyAny>) -> PyResult<Period> {
     if let Ok(p) = obj.extract::<crate::time::Period>() {
-        return Ok(p.inner);
+        return Ok(p.into());
     }
     if let Ok(s) = obj.extract::<String>() {
         return parse_str_enum(&s, "period");
@@ -429,7 +429,7 @@ enum_extractor!(
 /// Accepts a Python Calendar object or a native calendar name.
 pub fn extract_calendar(obj: &Bound<'_, PyAny>) -> PyResult<Calendar> {
     if let Ok(calendar) = obj.extract::<crate::time::Calendar>() {
-        return Ok(calendar.inner);
+        return Ok(calendar.into());
     }
     Calendar::try_from(obj.extract::<String>()?).map_err(qs_err)
 }

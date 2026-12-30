@@ -53,48 +53,47 @@ __all__ = [
     "EvaluationResults",
 ]
 
-@final
 class Portfolio:
-    """Ordered trade list evaluated through ``PricingContext.evaluate``.
+    """Hold an ordered collection of trades for valuation.
 
-    Portfolio stores membership; context dispatch selects the native PortfolioPricer,
-    which implements the standard pricing requests and delegates member valuations.
-    Repeated entries count as repeated positions. Native pricers return monetary
-    values and sensitivities in the context base currency; cashflows keep their original
-    currencies and retain coupon types, fixing indices, dates and conventions. Compatible
-    rates/spreads use notional weights; pay/receive directions remain separate.
-    Unsupported or incomplete aggregate measures remain absent. Use
-    ``context.evaluate(portfolio, requests)`` to produce standard EvaluationResults;
-    the context supplies its base currency and FX conversion automatically.
-    Member results are combined numerically in portfolio order.
+    Use ``PricingContext.evaluate(portfolio, requests)`` to value existing
+    positions. The context converts monetary values to its base currency.
+    Cashflows retain their currencies, dates, rate conventions and indices.
+    Compatible coupons use notional weights, with pay and receive legs
+    kept separate. The pricer combines member results in order and leaves
+    incomplete measures absent. Repeated entries count as separate positions.
+
+    Parameters
+    ----------
+    identifier : str
+        Nonempty name used in valuation reports.
+    trades : sequence, optional
+        Positions in evaluation order. Wrap native instruments in ``Trade``.
+    currency : Currency or str, optional
+        Supply the portfolio currency to start without any positions.
     """
 
-    def __new__(cls, identifier: str, trades: Sequence[Any]) -> Self:
-        """Create a nonempty portfolio, preserving order and repeated positions.
-
-        Parameters
-        ----------
-        identifier : str
-            Nonempty portfolio name carried by the aggregate results.
-        trades : sequence
-            Positions accepted by the evaluation context. Wrap native instruments
-            in explicit ``Trade`` objects. Repeated entries count as repeated
-            positions; the portfolio retains references to its members.
-
-        Raises
-        ------
-        QuantSupportError
-            If the identifier is blank or the sequence is empty.
-        """
-        ...
-
+    def __new__(
+        cls,
+        identifier: str,
+        trades: Sequence[Any] | None = None,
+        currency: _CurrencyLike | None = None,
+    ) -> Self: ...
     @property
     def identifier(self) -> str:
         """Caller-supplied portfolio name carried by aggregate results."""
         ...
-
     def __len__(self) -> int: ...
     def __repr__(self) -> str: ...
+    def add_trade(self, trade: Trade) -> None:
+        """Append a position to the portfolio.
+
+        Parameters
+        ----------
+        trade : Trade
+            Position to value alongside the existing trades.
+        """
+        ...
 
 @final
 class Request:
@@ -628,8 +627,9 @@ class PricingContext:
         Survival-curve construction inputs. None, the default, configures no credit
         curves.
     anchor_fixings : bool, optional
-        True, the default, requires stored index fixings strictly before evaluation;
-        today and future project. False projects all observations from curves.
+        True requires historical rates and uses today's publication when
+        present, including zero. Missing today and future resets are forecast.
+        False projects all rates from curves, including past observations.
     dividend_curves : sequence of CurveConfiguration, optional
         Dividend discount-curve construction inputs. None, the default, configures
         no dividend curves.
@@ -700,7 +700,7 @@ class PricingContext:
 
     @property
     def anchor_fixings(self) -> bool:
-        """Require stored past index fixings when true; project all when false."""
+        """Anchor history and today's published rates. False projects every rate."""
         ...
 
     @anchor_fixings.setter
@@ -710,7 +710,7 @@ class PricingContext:
         Parameters
         ----------
         enabled : bool
-            True requires stored historical observations. False projects all.
+            True anchors past rates and today's publication. False projects all rates.
         """
         ...
 

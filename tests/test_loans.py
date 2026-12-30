@@ -513,15 +513,43 @@ class LoanWorkflowTests(unittest.TestCase):
                 context=context,
             )
             self.assertIsNotNone(context.evaluate(qs.Trade(product, REFERENCE)).price)
-        for model in [
-            qs.PrepaymentModelConfiguration.constant_annual_cpr(1.1),
-            qs.PrepaymentModelConfiguration.refinancing_incentive(0.4, 2.0, 0.2),
-            qs.PrepaymentModelConfiguration.dated_annual_cpr(
-                [(REFERENCE, 0.1), (REFERENCE, 0.2)]
-            ),
-        ]:
-            with self.assertRaises(qs.QuantSupportError):
-                build_loan_contract(prepayment=model)
+
+    def test_invalid_assumptions_fail_at_the_factory_and_on_deserialization(self):
+        prepayments = qs.PrepaymentModelConfiguration
+        for invalid_rate in (1.1, -0.01, float("nan"), float("inf")):
+            with self.subTest(annual_rate=invalid_rate):
+                with self.assertRaises(qs.QuantSupportValueError):
+                    prepayments.constant_annual_cpr(invalid_rate)
+                with self.assertRaises(qs.QuantSupportValueError):
+                    prepayments.dated_annual_cpr([(REFERENCE, invalid_rate)])
+                with self.assertRaises(qs.QuantSupportValueError):
+                    qs.LoanRepaymentStructure.balloon(invalid_rate)
+        for effective_rates in ([], [(REFERENCE, 0.1), (REFERENCE, 0.2)]):
+            with self.assertRaises(qs.QuantSupportValueError):
+                prepayments.dated_annual_cpr(effective_rates)
+        for terms in ((0.4, 2.0, 0.2), (0.01, -1.0, 0.4), (0.01, float("inf"), 0.4)):
+            with self.assertRaises(qs.QuantSupportValueError):
+                prepayments.refinancing_incentive(*terms)
+        for invalid_terms in (
+            {"Cpr": 1.1}, {"CPR": -0.1}, {"CprCurve": []},
+            {"Refinancing": {"base_cpr": 0.5, "incentive_multiplier": 1, "maximum_cpr": 0.1}},
+        ):
+            with self.subTest(terms=invalid_terms):
+                with self.assertRaises(qs.QuantSupportValueError):
+                    prepayments.from_dict(invalid_terms)
+                with self.assertRaises(qs.QuantSupportValueError):
+                    build_loan_contract(prepayment=invalid_terms)
+        with self.assertRaises(qs.QuantSupportValueError):
+            qs.LoanRepaymentStructure.from_dict({"Balloon": {"residual_fraction": -0.5}})
+
+    def test_prepayment_legacy_tags_round_trip_to_the_native_model(self):
+        prepayments = qs.PrepaymentModelConfiguration
+        self.assertEqual(prepayments.from_dict({"CPR": 0.19}).to_dict(), {"Cpr": 0.19})
+        dated = prepayments.dated_annual_cpr([(REFERENCE, 0.19)])
+        self.assertEqual(
+            prepayments.from_dict({"CPRCurve": dated.to_dict()["CprCurve"]}).to_dict(),
+            dated.to_dict(),
+        )
 
     def test_cashflow_request_pv_sign_notional_and_request_order(self):
         instrument = build_floating_rate_loan()

@@ -37,7 +37,7 @@ use crate::{
 
 impl PricingContext {
     /// Keep native results numeric until the Python API boundary.
-    pub(super) fn evaluate_native_trade<'py>(
+    pub fn evaluate_native_trade<'py>(
         &self,
         py: Python<'py>,
         trade: &Bound<'py, PyAny>,
@@ -99,7 +99,7 @@ impl<Market: MarketDataProvider> NativePricing<'_, Market> {
         if let Ok(cap) = instrument.extract::<PyRef<'_, CapFloorPy>>() {
             return self.rate_option(
                 InstrumentType::CapFloor,
-                &cap.market_index,
+                cap.pricing_index(),
                 &cap.build_trade(position)?,
                 ClosedFormBlackCapPricer::new,
                 ClosedFormHullWhiteCapPricer::new,
@@ -108,7 +108,7 @@ impl<Market: MarketDataProvider> NativePricing<'_, Market> {
         if let Ok(optionlet) = instrument.extract::<PyRef<'_, CapletFloorletPy>>() {
             return self.rate_option(
                 InstrumentType::CapletFloorlet,
-                &optionlet.market_index,
+                optionlet.pricing_index(),
                 &optionlet.build_trade(position)?,
                 ClosedFormBlackCapletPricer::new,
                 ClosedFormHullWhiteCapletPricer::new,
@@ -299,7 +299,7 @@ impl<Market: MarketDataProvider> NativePricing<'_, Market> {
             .ok_or_else(|| invalid_value("EuropeanSwaption requires a pricer configuration"))?;
         let pricer = ClosedFormHullWhiteSwaptionPricer::from_configuration(
             configuration,
-            &swaption.market_index,
+            swaption.pricing_index(),
         )
         .map_err(qs_err)?;
         self.price_with_csa(pricer, &swaption.build_trade_dual(position)?)

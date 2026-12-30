@@ -450,18 +450,18 @@ impl Request {
 
     /// Start of the requested accrual window; None for other requests.
     #[getter]
-    pub const fn start_date(&self) -> Option<crate::time::Date> {
+    pub fn start_date(&self) -> Option<crate::time::Date> {
         match self.inner {
-            QsRequest::AccruedAmount(start, _) => Some(crate::time::Date { inner: start }),
+            QsRequest::AccruedAmount(start, _) => Some(crate::time::Date::from(start)),
             _ => None,
         }
     }
 
     /// End of the requested accrual window; None for other requests.
     #[getter]
-    pub const fn end_date(&self) -> Option<crate::time::Date> {
+    pub fn end_date(&self) -> Option<crate::time::Date> {
         match self.inner {
-            QsRequest::AccruedAmount(_, end) => Some(crate::time::Date { inner: end }),
+            QsRequest::AccruedAmount(_, end) => Some(crate::time::Date::from(end)),
             _ => None,
         }
     }
@@ -631,7 +631,25 @@ impl SmileType {
 )]
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct MarketIndex {
-    pub inner: QsMarketIndex,
+    inner: QsMarketIndex,
+}
+
+impl From<QsMarketIndex> for MarketIndex {
+    fn from(inner: QsMarketIndex) -> Self {
+        Self { inner }
+    }
+}
+
+impl From<MarketIndex> for QsMarketIndex {
+    fn from(value: MarketIndex) -> Self {
+        value.inner
+    }
+}
+
+impl MarketIndex {
+    pub const fn native(&self) -> &QsMarketIndex {
+        &self.inner
+    }
 }
 
 /// Declares a class constant per fieldless `MarketIndex` variant.

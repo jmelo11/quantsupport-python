@@ -81,18 +81,20 @@ impl Imm {
     #[staticmethod]
     fn date(imm_code: &str, reference_date: &Bound<'_, PyAny>) -> PyResult<Date> {
         checked_code(imm_code)?;
-        Ok(Date {
-            inner: QsIMM::date(imm_code, reference(reference_date, true)?),
-        })
+        Ok(Date::from(QsIMM::date(
+            imm_code,
+            reference(reference_date, true)?,
+        )))
     }
 
     /// Returns the first IMM date strictly after reference_date.
     #[staticmethod]
     #[pyo3(signature = (reference_date, main_cycle = true))]
     fn next_date(reference_date: &Bound<'_, PyAny>, main_cycle: bool) -> PyResult<Date> {
-        Ok(Date {
-            inner: QsIMM::next_date(reference(reference_date, false)?, main_cycle),
-        })
+        Ok(Date::from(QsIMM::next_date(
+            reference(reference_date, false)?,
+            main_cycle,
+        )))
     }
 
     /// Returns the next IMM date after resolving imm_code against reference_date.
@@ -103,9 +105,11 @@ impl Imm {
         reference_date: &Bound<'_, PyAny>,
         main_cycle: bool,
     ) -> PyResult<Date> {
-        Ok(Date {
-            inner: checked_next_with_code(imm_code, reference_date, main_cycle)?,
-        })
+        Ok(Date::from(checked_next_with_code(
+            imm_code,
+            reference_date,
+            main_cycle,
+        )?))
     }
 
     /// Encodes the first IMM date strictly after reference_date.
@@ -157,4 +161,4 @@ mod tests {
     }
 }
 
-crate::common::representation::impl_class_repr!(Imm);
+impl_class_repr!(Imm);
