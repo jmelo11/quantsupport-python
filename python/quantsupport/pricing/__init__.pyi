@@ -53,6 +53,7 @@ __all__ = [
     "EvaluationResults",
 ]
 
+@disjoint_base
 class Portfolio:
     """Hold an ordered collection of trades for valuation.
 
