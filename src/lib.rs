@@ -3,6 +3,7 @@
 #[macro_use]
 pub mod common;
 pub mod instruments;
+mod interop;
 pub mod market;
 pub mod portfolio;
 pub mod pricing;
@@ -13,7 +14,7 @@ use pyo3::{
     create_exception,
     exceptions::PyException,
     pymodule,
-    types::{PyAnyMethods, PyDictMethods, PyModule, PyModuleMethods, PyType},
+    types::{PyModule, PyModuleMethods},
     Bound, PyResult,
 };
 
@@ -26,16 +27,6 @@ create_exception!(
 
 #[pymodule]
 fn quantsupport(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    register_classes(m)?;
-    initialize_errors(m, "quantsupport")
-}
-
-/// Register the pricing classes and their instrument makers in an extension.
-///
-/// A downstream extension can register its own types next, then call
-/// [`initialize_errors`] once. Keeping the classes in one native extension
-/// gives every instrument and context the same Python type identity.
-pub fn register_classes(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // Enums
     m.add_class::<common::enums::Level>()?;
     m.add_class::<common::enums::Interpolator>()?;
@@ -147,29 +138,9 @@ pub fn register_classes(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<xva::NettingSet>()?;
     m.add_class::<xva::XvaResult>()?;
     m.add_class::<xva::ExposureProfile>()?;
-    instruments::makers::register(m)
-}
-
-/// Complete a native extension after adding all product and pricing classes.
-///
-/// `public_module` is the package from which users import the classes. The
-/// module defines the shared exception hierarchy and is used in tracebacks.
-/// Call once per extension, before exporting classes to its Python facade.
-pub fn initialize_errors(module: &Bound<'_, PyModule>, public_module: &str) -> PyResult<()> {
-    if public_module != "quantsupport" {
-        for (_, value) in module.dict().iter() {
-            if let Ok(class) = value.cast::<PyType>() {
-                if class.getattr("__module__")?.eq("quantsupport")? {
-                    class.setattr("__module__", public_module)?;
-                }
-            }
-        }
-        module
-            .py()
-            .get_type::<QuantSupportError>()
-            .setattr("__module__", public_module)?;
-    }
-    common::errors::initialize(module)
+    instruments::makers::register(m)?;
+    m.add_wrapped(pyo3::wrap_pymodule!(interop::native_inputs))?;
+    common::errors::initialize(m)
 }
 
 #[cfg(test)]

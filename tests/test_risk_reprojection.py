@@ -55,6 +55,15 @@ def exposures(result):
 
 
 class RiskReprojectionTests(unittest.TestCase):
+    def test_export_rejects_a_transformed_risk_basis(self):
+        with context() as original:
+            basis = original.with_zero_rate_risk([qs.ZeroRateRisk("ESTR")])
+            with basis:
+                self.assertIs(qs.PricingContext.active(), basis)
+                with self.assertRaisesRegex(qs.QuantSupportError, "risk basis"):
+                    basis.market_inputs()
+            self.assertIs(qs.PricingContext.active(), original)
+
     def test_trade_evaluate_uses_the_innermost_risk_context(self):
         position = trade()
         with context() as original:

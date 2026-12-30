@@ -18,7 +18,7 @@ use pyo3::{
     Bound, IntoPyObject, Py, PyAny, PyClassInitializer, PyRef, PyResult, Python,
 };
 use quantsupport::{
-    ad::{Recording, RecordingScope},
+    ad::Recording,
     core::{
         collateral, evaluationresults,
         marketdatahandling::{
@@ -26,16 +26,15 @@ use quantsupport::{
             constructedelementstore::ConstructedElementStore,
             marketdata::{MarketData, MarketDataProvider, MarketDataRequest},
         },
+        marketsnapshot::MarketSnapshot,
         pricer::Pricer,
         pricingcontext,
         request::Request,
         riskcontext,
     },
-    indices::marketindex,
-    models::lgm::lgmmarketmodelbuilder::LGMMarketModelBuilder,
     pricers::portfoliopricer::PortfolioPricer,
     quotes::{quote::Level, quoteselector::QuoteSelector, quotestore},
-    simulations::MarketRequirements,
+    time::datetime::DateTime as QsDateTime,
     utils::errors::{QSError, Result},
     xva::engine::XVAEngine,
 };
@@ -49,7 +48,7 @@ use crate::{
     instruments::{products::RateFuturesPy, scripting::ScriptedProduct},
     market::{
         forward::ForwardMarketConfiguration,
-        scenario::{enter_context, exit_context, market_view},
+        scenario::{active_context, enter_context, exit_context, market_view},
         stores::{
             CreditCurveConfiguration, CurveConfiguration, FixingStore, FxStore,
             PricerConfiguration, QuoteStore, SimulationConfiguration, VolatilityCubeConfiguration,
@@ -190,23 +189,6 @@ impl PricingContext {
     /// Use the active market view to price or request shocked curves.
     pub const fn base_context(&self) -> &pricingcontext::PricingContext {
         &self.inner
-    }
-
-    /// Resolve the native joint rate model from this context's curve assignments.
-    /// Calibration is outside the AD capture used for risk to fitted parameters.
-    pub fn projection_model(
-        &self,
-        reference: &marketindex::MarketIndex,
-        requirements: &MarketRequirements,
-    ) -> PyResult<LGMMarketModelBuilder> {
-        let _scope = RecordingScope::new();
-        LGMMarketModelBuilder::for_projection(
-            &self.inner,
-            &self.market_view()?,
-            reference,
-            requirements,
-        )
-        .map_err(qs_err)
     }
 
     /// Resolve publications, quotes and curves for the current Python scope.
@@ -430,6 +412,47 @@ impl PricingContext {
             risk_basis: None,
             risk_context: None,
         })
+    }
+
+    /// Return the innermost pricing context entered on the current thread.
+    /// Enter a context with a ``with`` block before calling this method.
+    #[staticmethod]
+    fn active(py: Python<'_>) -> PyResult<Py<Self>> {
+        active_context(py)
+    }
+
+    /// Export the inputs required to reconstruct the current market view.
+    ///
+    /// The tuple contains the base market snapshot, historical fixings,
+    /// quote level, fixing policy and ordered scenario shocks. The snapshot
+    /// contains unshocked quotes. Apply the scenario once after restoring
+    /// the market to reproduce nested shocks in entry order.
+    ///
+    /// A selected snapshot retains its observation timestamp. Otherwise the
+    /// timestamp defaults to midnight UTC on the quote reference date.
+    /// Runtime objects, Python pricers and instrument discount overrides stay
+    /// local to this context. A transformed risk basis cannot be exported.
+    fn market_inputs<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        self.require_initialized()?;
+        if self.risk_basis.is_some() {
+            return Err(state_error(
+                "A transformed risk basis cannot be exported. Use the original PricingContext.",
+            ));
+        }
+        let view = market_view(self, self.generation, &self.inner)?;
+        let timestamp = match self.inner.snapshot_timestamp() {
+            Some(timestamp) => timestamp,
+            None => QsDateTime::from_date(self.inner.evaluation_date(), 0, 0, 0).map_err(qs_err)?,
+        };
+        let snapshot = MarketSnapshot::from_context(timestamp, &self.inner).map_err(qs_err)?;
+        let inputs = (
+            snapshot,
+            self.inner.fixing_store(),
+            self.inner.quote_level(),
+            self.inner.anchor_fixings(),
+            view.applied_scenario(),
+        );
+        pythonize::pythonize(py, &inputs).map_err(qs_err)
     }
 
     /// Generate a normal independent pricing context at the configured horizon.

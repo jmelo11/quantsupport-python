@@ -183,6 +183,28 @@ class TradeInstrumentTests(unittest.TestCase):
         with self.assertRaises(qs.QuantSupportValueError):
             DeskPortfolio("", currency="USD")
 
+    def test_portfolio_exposes_positions_in_order_without_mutating_membership(self):
+        deposit = qs.FixedRateDeposit(
+            "DEPOSIT", "2026-02-24", "2027-02-24", 100_000, 0.04, "USD", "SOFR"
+        )
+        bought = qs.Trade(deposit, "2026-02-24")
+        sold = qs.Trade(deposit, "2026-02-24", qs.Side.ShortPay)
+        portfolio = qs.Portfolio("DESK", [bought, sold], currency="USD")
+        opening = portfolio.trades
+        self.assertIsInstance(opening, tuple)
+        self.assertIs(opening[0], bought)
+        self.assertIs(opening[1], sold)
+        self.assertEqual(portfolio.currency, qs.Currency.USD)
+        self.assertIsNone(qs.Portfolio("MIXED", [bought]).currency)
+
+        portfolio.add_trade(bought)
+        self.assertEqual(opening, (bought, sold))
+        self.assertEqual(portfolio.trades, (bought, sold, bought))
+        with self.assertRaises(AttributeError):
+            portfolio.trades = ()
+        with self.assertRaises(AttributeError):
+            portfolio.currency = qs.Currency.EUR
+
     def test_deposits_and_portfolios_use_standard_results(self):
         instrument = qs.FixedRateDeposit(
             "DEPOSIT", "2026-02-24", "2027-02-24", 100_000, 0.04, "USD", "SOFR"

@@ -1,7 +1,10 @@
 //! An ordered collection of signed positions for a shared pricing context.
 
-use crate::common::conversion::{extract_currency, qs_err};
-use pyo3::prelude::*;
+use crate::common::{
+    conversion::{extract_currency, qs_err},
+    enums,
+};
+use pyo3::{prelude::*, types::PyTuple};
 use quantsupport::prelude::{Currency, Portfolio as QsPortfolio};
 
 /// Hold an ordered collection of trades for valuation.
@@ -74,6 +77,20 @@ impl Portfolio {
     #[getter]
     fn identifier(&self) -> &str {
         self.inner.identifier()
+    }
+
+    /// Optional denomination supplied at construction. Valuation still
+    /// converts monetary results to the pricing context's base currency.
+    #[getter(currency)]
+    fn portfolio_currency(&self) -> Option<enums::Currency> {
+        self.currency().map(Into::into)
+    }
+
+    /// Ordered tuple of the original positions, including repeated entries.
+    /// Adding a trade later leaves previously returned tuples unchanged.
+    #[getter]
+    fn trades<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, self.inner.trades())
     }
 
     fn __len__(&self) -> usize {

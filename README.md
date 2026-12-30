@@ -268,22 +268,20 @@ On Windows, activate the environment with `.venv\Scripts\Activate.ps1`.
 Use this same interpreter in Jupyter. An older installed wheel may be missing
 classes that exist in your checkout.
 
-### Reuse the bindings in another native extension
+### Integrate a separately installed extension
 
-The `quantsupport-py` package also builds a Rust library. Give this Cargo
-dependency an alias such as `qs_py` to distinguish it from the Rust pricing
-crate `quantsupport`. Pin the same pricing revision in both dependencies.
+Use the installed `quantsupport` package for contracts, trades, portfolios
+and market data. A portfolio exposes a read-only tuple of its original
+`trades` and its optional `currency`. Inside a pricing block,
+`PricingContext.active()` selects the innermost active context.
+`context.market_inputs()` captures a portable snapshot of its inputs,
+including published fixings, quote level, fixing policy and scenario shocks.
+Each engine builds its own computational caches from those inputs.
 
-In your PyO3 module initializer, call `qs_py::register_classes(module)?`,
-add your own classes and call `qs_py::initialize_errors(module, "my_package")?`
-with the public Python import name. Export the classes from that package.
-This keeps one set of native types, one exception hierarchy and one active
-pricing context inside the extension. A separate installation of the
-`quantsupport` wheel owns its own native types and context.
-
-A product-specific portfolio can extend `qs_py::portfolio::Portfolio`. Call
-its constructor with the identifier, initial trades and optional currency.
-The inherited `add_trade` method and the pricing context read the same positions.
+Native extensions must use compatible package revisions. The private
+`_interop` module converts supported positions and contract makers to
+ordinary Python data using the Rust types' serialization. No Rust pointers
+or automatic differentiation tapes cross the extension boundary.
 
 ### Run the tests and example notebooks
 

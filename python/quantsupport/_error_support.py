@@ -403,12 +403,12 @@ def _initialize(QuantSupportError):
 
         return construct
 
-    def _install_error_boundaries(namespace):
+    def _install_error_boundaries(namespace, package=QuantSupportError.__module__):
         """Guard public native methods without replacing native allocation slots."""
         for cls in tuple(namespace.values()):
             if (
                 not isinstance(cls, type)
-                or cls.__module__ != QuantSupportError.__module__
+                or cls.__module__ != package
                 or issubclass(cls, Exception)
             ):
                 continue

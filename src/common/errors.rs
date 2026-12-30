@@ -283,3 +283,14 @@ pub fn initialize(module: &Bound<'_, PyModule>) -> PyResult<()> {
         .call1((module.dict(),))?;
     Ok(())
 }
+
+/// Reuse the pricing package's error hierarchy on the public types of a plugin.
+#[pyo3::pyfunction]
+pub fn guard_extension(module: &Bound<'_, PyModule>, package: &str) -> PyResult<()> {
+    install_constructors(module)?;
+    let base = module.py().get_type::<crate::QuantSupportError>();
+    base.getattr("_support_namespace")?
+        .get_item("_install_error_boundaries")?
+        .call1((module.dict(), package))?;
+    Ok(())
+}

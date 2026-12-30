@@ -96,6 +96,62 @@ class MarketSnapshotTests(unittest.TestCase):
                 )
             )
 
+    def test_active_context_preserves_identity_and_restores_nested_scopes(self):
+        outer = market(15, 0.04)
+        inner = market(16, 0.08)
+        with self.assertRaisesRegex(RuntimeError, "No active PricingContext"):
+            qs.PricingContext.active()
+        with outer:
+            self.assertIs(qs.PricingContext.active(), outer)
+            with inner:
+                self.assertIs(qs.PricingContext.active(), inner)
+            self.assertIs(qs.PricingContext.active(), outer)
+        with self.assertRaisesRegex(RuntimeError, "No active PricingContext"):
+            qs.PricingContext.active()
+
+    def test_market_inputs_preserve_snapshot_fixings_and_ordered_shocks(self):
+        timestamp = qs.DateTime(2025, 1, 15, 14)
+        selector = qs.SnapshotSelector(timestamp, rule="Exact", level=qs.Level.Bid)
+        history = qs.FixingStore()
+        history.add("SOFR", "2025-01-14", 0.0)
+        additive = qs.Shock("SOFR", 0.001, qs.ScenarioType.Absolute)
+        relative = qs.Shock.exact(IDENTIFIER, 0.10, qs.ScenarioType.Relative)
+        with self.store.pricing_context(selector, fixings=history) as context:
+            with qs.Scenario([additive]), qs.Scenario([relative]):
+                inputs = context.market_inputs()
+                self.assertIsInstance(inputs, tuple)
+                snapshot, fixings, level, anchor, scenario = inputs
+                restored = qs.MarketSnapshot.from_dict(snapshot)
+                self.assertEqual(restored.timestamp, timestamp)
+                self.assertAlmostEqual(restored.quotes.value(IDENTIFIER), 0.06)
+                self.assertEqual(fixings, history.to_dict())
+                self.assertEqual(level, "Bid")
+                self.assertTrue(anchor)
+                ordered = scenario["shocks"]
+                self.assertEqual([item["value"] for item in ordered], [0.001, 0.10])
+                self.assertTrue(ordered[1]["exact"])
+                with market(16, 0.08) as nested:
+                    self.assertEqual(nested.market_inputs()[-1]["shocks"], [])
+                self.assertEqual(context.market_inputs(), inputs)
+            self.assertEqual(context.market_inputs()[-1]["shocks"], [])
+
+    def test_market_inputs_follow_valuation_date_and_changes_to_live_market(self):
+        context = market(15, 0.04)
+        with self.assertRaisesRegex(qs.QuantSupportError, "not initialized"):
+            context.market_inputs()
+        with context, qs.Scenario([qs.Shock("SOFR", 0.001, qs.ScenarioType.Absolute)]):
+            original = context.market_inputs()
+            context.quotes = market(16, 0.08).quotes
+            context.anchor_fixings = False
+            snapshot, _, level, anchor, scenario = context.market_inputs()
+            self.assertEqual(level, "Mid")
+            self.assertFalse(anchor)
+            self.assertEqual(qs.MarketSnapshot.from_dict(original[0]).timestamp, qs.DateTime(2025, 1, 15))
+            self.assertEqual(qs.MarketSnapshot.from_dict(snapshot).timestamp, qs.DateTime(2025, 1, 16))
+            self.assertEqual(scenario["shocks"][0]["value"], 0.001)
+            self.assertAlmostEqual(context.quotes.value(IDENTIFIER), 0.081)
+            self.assertAlmostEqual(qs.MarketSnapshot.from_dict(snapshot).quotes.value(IDENTIFIER), 0.08)
+
     def test_typed_timestamps_selection_ties_and_duplicates(self):
         selector = qs.SnapshotSelector(qs.DateTime.parse("2025-01-15T15:00:00+02:00"))
         self.assertIsInstance(selector.timestamp, qs.DateTime)

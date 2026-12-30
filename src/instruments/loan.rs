@@ -32,7 +32,7 @@ use std::{collections::HashSet, sync::Arc};
 
 /// Construction conventions retained for serialization and notional overrides.
 /// The native loan itself stores the resolved leg and all economic terms.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct LoanSchedule {
     payment_frequency: Option<Frequency>,
     fixing_frequency: Option<Frequency>,

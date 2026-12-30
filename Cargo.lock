@@ -826,7 +826,7 @@ dependencies = [
 [[package]]
 name = "quantsupport"
 version = "0.1.27"
-source = "git+https://github.com/jmelo11/quantsupport?rev=77a515455d3b8a2f815e0c8c1f6a52cd603ad22d#77a515455d3b8a2f815e0c8c1f6a52cd603ad22d"
+source = "git+https://github.com/jmelo11/quantsupport?rev=3f436cc1a7a204cbdb47334cfdaa35abebc21144#3f436cc1a7a204cbdb47334cfdaa35abebc21144"
 dependencies = [
  "chrono",
  "cranelift-codegen",

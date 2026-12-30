@@ -83,6 +83,20 @@ class Portfolio:
     def identifier(self) -> str:
         """Caller-supplied portfolio name carried by aggregate results."""
         ...
+    @property
+    def currency(self) -> Currency | None:
+        """Optional denomination supplied at construction.
+
+        Valuation converts monetary results to the pricing context's base currency.
+        """
+        ...
+    @property
+    def trades(self) -> tuple[Any, ...]:
+        """Original positions in evaluation order, including repeated entries.
+
+        Adding a trade later leaves previously returned tuples unchanged.
+        """
+        ...
     def __len__(self) -> int: ...
     def __repr__(self) -> str: ...
     def add_trade(self, trade: Trade) -> None:
@@ -659,6 +673,36 @@ class PricingContext:
        with qs.PricingContext(quotes=quotes, curves=curves, csa_policy=policy) as ctx:
            results = ctx.evaluate(trade, requests=["Value", "Sensitivities"])
     """
+
+    @staticmethod
+    def active() -> PricingContext:
+        """Return the innermost pricing context entered on the current thread.
+
+        Enter a context with a ``with`` block before calling this method.
+        """
+        ...
+
+    def market_inputs(
+        self,
+    ) -> tuple[dict[str, Any], dict[str, Any], str, bool, dict[str, Any]]:
+        """Export the inputs required to reconstruct the current market view.
+
+        Returns
+        -------
+        tuple
+            Base market snapshot, historical fixings, quote level, fixing policy
+            and ordered scenario shocks. The snapshot contains unshocked quotes.
+            Apply the scenario once after restoring the market to reproduce
+            nested shocks in entry order.
+
+        Notes
+        -----
+        A selected snapshot retains its observation timestamp. Otherwise the
+        timestamp defaults to midnight UTC on the quote reference date.
+        Runtime objects, Python pricers and instrument discount overrides stay
+        local to this context. A transformed risk basis cannot be exported.
+        """
+        ...
 
     def advance_to(self, configuration: ForwardMarketConfiguration) -> PricingContext:
         """Generate horizon inputs, including active source scenarios.
